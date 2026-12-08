@@ -1,0 +1,10 @@
+version: 1
+commands:
+  install: npm ci
+  test: npm test
+  lint: npm run lint
+  typecheck: null
+  build: npm run build
+test_report: none
+test_report_path: null
+network_for_tests: false
