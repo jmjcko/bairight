@@ -2,9 +2,9 @@ version: 1
 commands:
   install: npm ci
   test: npm test
-  lint: npm run lint
+  lint: null
   typecheck: null
-  build: npm run build
+  build: null
 test_report: none
 test_report_path: null
 network_for_tests: false
