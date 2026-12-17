@@ -119,11 +119,12 @@ describe('Parameter Research Agent & 3-Phase Wizard Flow (Updated PRD)', () => {
     render(<DynamicAgentWizard agent={testAgent} />);
 
     // Zkontrolujeme zobrazení názvu a kroků v čistém záhlaví
+    // (baseline + 3 parametry + krok s počtem doporučených produktů z ticketu #2 = 5 kroků)
     expect(screen.getByText(testAgent.name)).toBeInTheDocument();
-    expect(screen.getAllByText(/Krok 1 z 4/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/Krok 1 z 5\b/i).length).toBeGreaterThanOrEqual(1);
   });
 
-  it('6. Wizard obsahuje přesně tolik kroků jako je vybraných parametrů (10 parametrů = 10 otázek + 1 baseline krok)', () => {
+  it('6. Wizard obsahuje přesně tolik kroků jako je vybraných parametrů (10 parametrů = 10 otázek + 1 baseline krok + 1 krok s počtem produktů)', () => {
     const analysis = discoverDomainParameters('road bike shoes');
     expect(analysis.parameters.length).toBeGreaterThanOrEqual(10);
     const tenParams = analysis.parameters.slice(0, 10);
@@ -136,8 +137,8 @@ describe('Parameter Research Agent & 3-Phase Wizard Flow (Updated PRD)', () => {
 
     render(<DynamicAgentWizard agent={customAgent} />);
 
-    // Celkem 11 kroků (1 krok stávající zkušenosti + 10 parametrů)
-    expect(screen.getAllByText(/Krok 1 z 11/i).length).toBeGreaterThanOrEqual(1);
+    // Celkem 12 kroků (1 krok stávající zkušenosti + 10 parametrů + 1 krok s počtem doporučených produktů)
+    expect(screen.getAllByText(/Krok 1 z 12\b/i).length).toBeGreaterThanOrEqual(1);
 
     // Hned na 1. kroku se zobrazí obrazovka stávajících zkušeností s 2-kartovou volbou
     expect(screen.getByText(/Dosavadní zkušenosti & Stávající produkt/i)).toBeInTheDocument();
@@ -151,8 +152,8 @@ describe('Parameter Research Agent & 3-Phase Wizard Flow (Updated PRD)', () => {
     expect(screen.getByPlaceholderText(/DeLonghi Magnifica S \/ Hoka Clifton 8/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Přeskočit krok|Přeskočit na parametry/i })).toBeInTheDocument();
 
-    // Proklikáme se přes parametry až na poslední krok (krok 11)
-    for (let i = 0; i < 10; i++) {
+    // Proklikáme se přes parametry až na poslední krok (krok 12 — počet doporučených produktů)
+    for (let i = 0; i < 11; i++) {
       const continueBtn = screen.getByRole('button', { name: /^Pokračovat$/i });
       fireEvent.click(continueBtn);
     }
