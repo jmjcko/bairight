@@ -10,6 +10,9 @@ import {
   serializeAgentToMarkdown, 
   resolveAgentIcon,
   normalizeRecommendationCount,
+  isWizardStateCompleted,
+  resolveWizardStartStep,
+  DEFAULT_RECOMMENDATION_COUNT,
   RECOMMENDATION_COUNT_OPTIONS,
 } from '@/lib/agent/universal-agent-schema';
 import { AgentStorageService } from '@/lib/agent/agent-storage-service';
@@ -74,10 +77,10 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
   userFacts,
   onOpenSubscriptionModal,
   onAssessmentCompleted,
-  initialShowResult = false,
+  initialShowResult,
   initialSavedAnswers,
   initialSavedResult,
-  initialStepIndex = 0,
+  initialStepIndex,
   onStepChange,
   onResetWizard,
   onEditWizard,
@@ -85,9 +88,25 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
 }) => {
   const { t, locale } = useI18n();
 
+  // Group questions by step (computed before start-step resolution so N is always known)
+  const stepGroups = useMemo(() => {
+    const map = new Map<number, WizardQuestion[]>();
+    for (const q of agent.questions) {
+      const s = q.step || 1;
+      if (!map.has(s)) map.set(s, []);
+      map.get(s)!.push(q);
+    }
+    return Array.from(map.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map((entry) => entry[1]);
+  }, [agent.questions]);
+
+  const totalSteps = stepGroups.length + 2;
+  const countStepIndex = totalSteps - 1;
+
   // Initialize default answers from agent definition
   const initialAnswers = useMemo(() => {
-    const acc: Record<string, any> = {};
+    const acc: Record<string, any> = { recommendationCount: DEFAULT_RECOMMENDATION_COUNT };
     for (const q of agent.questions) {
       if (q.component === 'brands' || q.id.includes('brand')) {
         acc[q.id] = q.defaultValue || { preferred: '', forbidden: '' };
@@ -111,30 +130,40 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
   }, [agent]);
 
   const savedStateFromStorage = useMemo(() => {
-    if (typeof window === "undefined") return null;
-    try {
-      const stored = localStorage.getItem("bairight_agent_wizard_states");
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed[agent.id]) {
-          return parsed[agent.id];
+    if (typeof window !== "undefined") {
+      try {
+        const stored = localStorage.getItem("bairight_agent_wizard_states");
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed[agent.id]) {
+            return parsed[agent.id];
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    }
     if (agent.wizardState) {
       return agent.wizardState;
     }
     if (agent.targetValues && Object.keys(agent.targetValues).length > 0) {
+      const hasCompletedPrompt = Boolean(agent.systemPrompt && agent.systemPrompt.trim().length > 0);
       return {
         answers: agent.targetValues,
-        currentStepIndex: agent.questions ? agent.questions.length : 0,
-        isCompleted: Boolean(agent.systemPrompt && agent.systemPrompt.trim().length > 0),
+        currentStepIndex: hasCompletedPrompt ? countStepIndex : stepGroups.length,
+        isCompleted: hasCompletedPrompt,
         completedPrompt: agent.systemPrompt,
         updatedAt: agent.updatedAt,
       };
     }
     return null;
-  }, [agent]);
+  }, [agent, countStepIndex, stepGroups.length]);
+
+  const isSavedStateCompleted = useMemo(
+    () => isWizardStateCompleted(savedStateFromStorage),
+    [savedStateFromStorage]
+  );
+
+  const shouldOpenCompletedResults =
+    initialShowResult === true || (initialShowResult === undefined && isSavedStateCompleted);
 
   const cleanAgentTitle = useMemo(() => {
     if (!agent?.name) return '';
@@ -185,19 +214,13 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
       });
     }
   }, [resolvedInitialAnswers]);
-  const [currentStepIndex, setCurrentStepIndex] = useState<number>(() => {
-    if (initialStepIndex !== undefined && initialStepIndex !== null) {
-      return initialStepIndex;
-    }
-    if (savedStateFromStorage?.currentStepIndex !== undefined && typeof savedStateFromStorage.currentStepIndex === "number") {
-      return savedStateFromStorage.currentStepIndex;
-    }
-    return 0;
-  });
+  const [currentStepIndex, setCurrentStepIndex] = useState<number>(() =>
+    resolveWizardStartStep(stepGroups.length, initialStepIndex, savedStateFromStorage, initialShowResult)
+  );
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [result, setResult] = useState<UniversalEvaluationResult | null>(() => {
     if (initialSavedResult) return initialSavedResult;
-    if (initialShowResult && savedStateFromStorage?.result) {
+    if (shouldOpenCompletedResults && savedStateFromStorage?.result) {
       return savedStateFromStorage.result;
     }
     return null;
@@ -325,33 +348,20 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
     if (initialShowResult && initialSavedResult) {
       setResult(initialSavedResult);
       setPreviousResult(initialSavedResult);
-    } else if (initialShowResult && !result && savedStateFromStorage?.result) {
+    } else if (shouldOpenCompletedResults && !result && savedStateFromStorage?.result) {
       setResult(savedStateFromStorage.result);
       setPreviousResult(savedStateFromStorage.result);
     } else if (initialShowResult && !result && !initialSavedResult && !hasAutoEvaluatedRef.current) {
       hasAutoEvaluatedRef.current = true;
       handleSubmit();
     }
-  }, [initialShowResult, initialSavedResult, savedStateFromStorage]);
+  }, [initialShowResult, initialSavedResult, savedStateFromStorage, shouldOpenCompletedResults]);
 
-  // Group questions by step
-  const stepGroups = useMemo(() => {
-    const map = new Map<number, WizardQuestion[]>();
-    for (const q of agent.questions) {
-      const s = q.step || 1;
-      if (!map.has(s)) map.set(s, []);
-      map.get(s)!.push(q);
-    }
-    return Array.from(map.entries())
-      .sort((a, b) => a[0] - b[0])
-      .map((entry) => entry[1]);
-  }, [agent.questions]);
-
-  const totalSteps = stepGroups.length + 1;
-  const isLastStep = currentStepIndex === totalSteps - 1;
+  const isLastStep = currentStepIndex === countStepIndex;
+  const isCountStep = isLastStep;
   const recommendationCount = normalizeRecommendationCount(answers.recommendationCount);
   const isBaselineStep = currentStepIndex === 0;
-  const activeQuestions = !isBaselineStep ? (stepGroups[currentStepIndex - 1] || []) : [];
+  const activeQuestions = !isBaselineStep && !isCountStep ? (stepGroups[currentStepIndex - 1] || []) : [];
 
   const persistProgress = (nextAnswers?: Record<string, any>, stepIdx?: number) => {
     if (typeof window === "undefined" || !agent?.id) return;
@@ -843,7 +853,7 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
             answers: activeAnswers,
             result: data,
             isCompleted: true,
-            currentStepIndex: stepGroups.length,
+            currentStepIndex: countStepIndex,
           };
           localStorage.setItem('bairight_agent_wizard_states', JSON.stringify(parsed));
         } catch (e) {
@@ -858,7 +868,7 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
         answers: activeAnswers,
         result: data,
         isCompleted: true,
-        currentStepIndex: stepGroups.length,
+        currentStepIndex: countStepIndex,
         completedPrompt: finalCompletedPrompt,
         updatedAt: nowIso,
       };
@@ -1023,11 +1033,15 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
                       title={
                         sIdx === 0
                           ? (locale === 'en' ? 'Step 1 • Baseline Experience' : 'Krok 1 • Dosavadní zkušenosti')
+                          : sIdx === countStepIndex
+                          ? (locale === 'en' ? `Step ${sIdx + 1} • ${t.recommendationCount.label}` : `Krok ${sIdx + 1} • ${t.recommendationCount.label}`)
                           : (locale === 'en' ? `Step ${sIdx + 1}` : `Krok ${sIdx + 1}`)
                       }
                       aria-label={
                         sIdx === 0
                           ? (locale === 'en' ? 'Step 1: Baseline Experience' : 'Krok 1: Dosavadní zkušenosti')
+                          : sIdx === countStepIndex
+                          ? (locale === 'en' ? `Step ${sIdx + 1}: ${t.recommendationCount.label}` : `Krok ${sIdx + 1}: ${t.recommendationCount.label}`)
                           : (locale === 'en' ? `Step ${sIdx + 1}` : `Krok ${sIdx + 1}`)
                       }
                     >
@@ -1187,6 +1201,54 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
                       </div>
                     </div>
                   )}
+                </div>
+              ) : isCountStep ? (
+                /* FINAL STEP (N + 1): Dedicated Recommendation Count Selection (1–10) */
+                <div className="p-6 sm:p-7 rounded-2xl bg-white dark:bg-[#151a22] border border-slate-200 dark:border-slate-800 space-y-5 shadow-xs">
+                  <div>
+                    <h2
+                      id="recommendation-count-heading"
+                      className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-2.5 flex-wrap"
+                    >
+                      <span>{t.recommendationCount.label}</span>
+                    </h2>
+                    <p
+                      id="recommendation-count-hint"
+                      className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed"
+                    >
+                      {t.recommendationCount.hint}
+                    </p>
+                  </div>
+                  <div
+                    role="radiogroup"
+                    aria-labelledby="recommendation-count-heading"
+                    aria-describedby="recommendation-count-hint"
+                    className="flex flex-wrap items-center gap-2.5"
+                  >
+                    {RECOMMENDATION_COUNT_OPTIONS.map((count) => {
+                      const isSelected = recommendationCount === count;
+                      return (
+                        <label
+                          key={count}
+                          className={`min-w-[3rem] px-4 py-2.5 rounded-xl border text-sm font-bold text-center cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-[#0099cc] focus-within:ring-offset-1 ${
+                            isSelected
+                              ? 'bg-[#0099cc] border-[#0099cc] text-white shadow-xs'
+                              : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-[#0099cc]'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name={`recommendation-count-${agent.id}`}
+                            value={count}
+                            checked={isSelected}
+                            onChange={() => handleValueChange('recommendationCount', count)}
+                            className="sr-only"
+                          />
+                          <span>{count}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
               ) : (
                 activeQuestions.map((question) => {
@@ -1498,51 +1560,6 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
               })
               )}
             </div>
-
-            {/* Last step: how many products should be recommended (3, 4 or 5) */}
-            {isLastStep && (
-              <div className="mt-8 space-y-3">
-                <fieldset
-                  className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40 shadow-xs"
-                  aria-describedby="recommendation-count-hint"
-                >
-                  <legend className="px-1 text-sm font-bold text-slate-900 dark:text-white">
-                    {t.recommendationCount.label}
-                  </legend>
-                  <p id="recommendation-count-hint" className="text-xs text-slate-500 dark:text-slate-400 mb-3">
-                    {t.recommendationCount.hint}
-                  </p>
-                  <div className="flex items-center gap-2.5">
-                    {RECOMMENDATION_COUNT_OPTIONS.map((count) => {
-                      const isSelected = recommendationCount === count;
-                      return (
-                        <label
-                          key={count}
-                          className={`min-w-[3rem] px-4 py-2.5 rounded-xl border text-sm font-bold text-center cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-[#0099cc]/50 ${
-                            isSelected
-                              ? 'bg-[#0099cc] border-[#0099cc] text-white shadow-xs'
-                              : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-[#0099cc]'
-                          }`}
-                        >
-                          <input
-                            type="radio"
-                            name={`recommendation-count-${agent.id}`}
-                            value={count}
-                            checked={isSelected}
-                            onChange={() => handleValueChange('recommendationCount', count)}
-                            className="sr-only"
-                          />
-                          <span>{count}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </fieldset>
-                <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 px-1" aria-live="polite">
-                  {t.recommendationCount.summary.replace('{count}', String(recommendationCount))}
-                </p>
-              </div>
-            )}
 
             {/* Navigation Buttons with Prompt Inspector trigger */}
             <div className="pt-6 pb-12 sm:pb-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 mt-8">

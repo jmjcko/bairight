@@ -73,15 +73,15 @@ export function classifyChatIntent(message: string): ChatIntent {
 
   if (isQuestioningOrExplaining) {
     // If the question is questioning existing results, it is ALWAYS conversational
-    // UNLESS it explicitly commands a fresh batch of 3 models:
+    // UNLESS it explicitly commands a fresh batch of models:
     // e.g. "proč mi místo toho nenavrhneš 3 jiné modely?"
-    const explicitlyCommands3New = /(?:doporuc|navrhni|vygeneruj|recommend|give\s+me)\s+(?:mi\s+)?(?:dalsi|jine|nove|[345]|tri|ctyri|pet|other|new)\s+(?:modely|produkty|vyber|alternativy|models|products|alternatives)/i.test(norm);
-    if (!explicitlyCommands3New) {
+    const explicitlyCommandsNew = /(?:doporuc|navrhni|vygeneruj|recommend|give\s+me)\s+(?:mi\s+)?(?:dalsi|jine|nove|(?:10|[1-9])|tri|ctyri|pet|sest|sedm|osm|devet|deset|other|new)\s+(?:model\w*|produkt\w*|vyber|alternativ\w*|models?|products?|alternatives?)/i.test(norm);
+    if (!explicitlyCommandsNew) {
       return 'conversational_dialogue';
     }
   }
 
-  // 2. Explicit triggers for generating full 3–5 product recommendations
+  // 2. Explicit triggers for generating full 1–10 product recommendations
   const recommendationTriggers: RegExp[] = [
     // Re-run research / retry commands
     /(?:proved|spust|udelej)\s+(?:prosim\s+)?(?:pruzkum|vyhledavani|vyber|resersi).*(?:znovu|opet)/i,
@@ -89,18 +89,18 @@ export function classifyChatIntent(message: string): ChatIntent {
     /(?:zkus|zkuste)\s+to\s+znovu/i,
     /(?:prehodnot|re-?evaluate)\s+(?:doporuceni|vyber|recommendations)/i,
     
-    // Explicit commands asking for 3 models / products / alternatives (flexible word ordering)
-    /(?:doporuc|navrhni|ukaz|vyber|vygeneruj|recommend|suggest|give\s+me|show\s+me)\b.*?\b(?:[345]|tri|ctyri|pet|three|four|five)\b.*?\b(?:modely|modelu|produkty|produktu|kousky|moznosti|alternativy|models|products|options|alternatives)\b/i,
-    /\b(?:[345]|tri|ctyri|pet|three|four|five)\b.*?\b(?:doporuc|navrhni|ukaz|vyber|vygeneruj|recommend|suggest)\b.*?\b(?:modely|modelu|produkty|produktu|kousky|moznosti|alternativy|models|products|options|alternatives)\b/i,
+    // Explicit commands asking for 1–10 models / products / alternatives (flexible word ordering)
+    /(?:doporuc|navrhni|ukaz|vyber|vygeneruj|recommend|suggest|give\s+me|show\s+me)\b.*?\b(?:10|[1-9]|jeden|dva|dve|tri|ctyri|pet|sest|sedm|osm|devet|deset|one|two|three|four|five|six|seven|eight|nine|ten)\b.*?\b(?:model|modely|modelu|produkt|produkty|produktu|kousek|kousky|kousku|moznost|moznosti|alternativa|alternativy|models?|products?|options?|choices?|alternatives?)\b/i,
+    /\b(?:10|[1-9]|jeden|dva|dve|tri|ctyri|pet|sest|sedm|osm|devet|deset|one|two|three|four|five|six|seven|eight|nine|ten)\b.*?\b(?:doporuc|navrhni|ukaz|vyber|vygeneruj|recommend|suggest)\b.*?\b(?:model|modely|modelu|produkt|produkty|produktu|kousek|kousky|kousku|moznost|moznosti|alternativa|alternativy|models?|products?|options?|choices?|alternatives?)\b/i,
     
-    // Explicit request for 3 recommendations
-    /(?:chci|dej\s+mi|give\s+me)\s+(?:[345]|tri|ctyri|pet|three|four|five)\s+(?:nova\s+|novych\s+|konkretni\s+|konkretnich\s+|jina\s+|jinych\s+)?(?:doporuceni|recommendations)/i,
+    // Explicit request for 1–10 recommendations
+    /(?:chci|dej\s+mi|give\s+me)\s+(?:10|[1-9]|jedno|dve|tri|ctyri|pet|sest|sedm|osm|devet|deset|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:nove\s+|nova\s+|novych\s+|konkretni\s+|konkretnich\s+|jine\s+|jina\s+|jinych\s+)?(?:doporuceni|recommendations?)/i,
 
-    // Standalone "top 3" request
-    /\btop\s*[345]\b/i,
-    /\bnejlepsi\s+[345]\b/i,
-    /\b[345]\s+nejlepsi(?:ch)?\s+(?:modely|modelu|produkty|produktu)\b/i,
-    /\b[345]\s+best\s+(?:models|products)\b/i,
+    // Standalone "top N" request
+    /\btop\s*(?:10|[1-9])\b/i,
+    /\bnejlepsi(?:ch)?\s+(?:10|[1-9])\b/i,
+    /\b(?:10|[1-9])\s+nejlepsi(?:ch)?\s+(?:model|modely|modelu|produkt|produkty|produktu)\b/i,
+    /\b(?:10|[1-9])\s+best\s+(?:models?|products?)\b/i,
     
     // Quick prompt triggers from wizard
     /na\s+zaklade.*(?:doporuc|navrhni|vyber|vygeneruj)/i,

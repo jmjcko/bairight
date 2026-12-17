@@ -25,7 +25,9 @@ import { ProductTourModal } from '@/components/ProductTourModal';
 import { 
   UniversalAgentDefinition,
   forgeAgentPrompt,
-  normalizeRecommendationCount
+  normalizeRecommendationCount,
+  recommendationCountWording,
+  isWizardStateCompleted,
 } from '@/lib/agent/universal-agent-schema';
 import { AgentStorageService } from '@/lib/agent/agent-storage-service';
 import { ChatStorageService } from '@/lib/agent/chat-storage-service';
@@ -291,10 +293,7 @@ export default function Home() {
   const [isSidebarSwitchingAgent, setIsSidebarSwitchingAgent] = useState<boolean>(false);
 
   const initialWizardStepIndex = useMemo(() => {
-    if (!selectedAgent) return 0;
-    if (selectedAgent.wizardState?.currentStepIndex !== undefined) {
-      return selectedAgent.wizardState.currentStepIndex;
-    }
+    if (!selectedAgent) return undefined;
     if (typeof window !== 'undefined') {
       try {
         const stored = localStorage.getItem('bairight_agent_wizard_states');
@@ -306,7 +305,10 @@ export default function Home() {
         }
       } catch {}
     }
-    return 0;
+    if (typeof selectedAgent.wizardState?.currentStepIndex === 'number') {
+      return selectedAgent.wizardState.currentStepIndex;
+    }
+    return undefined;
   }, [selectedAgent]);
 
   const activeProvider = SUPPORTED_AI_PROVIDERS.find((p) => p.id === activeProviderId) || SUPPORTED_AI_PROVIDERS[0];
@@ -314,7 +316,7 @@ export default function Home() {
 
   const isAgentCompleted = (a: UniversalAgentDefinition | null): boolean => {
     if (!a) return false;
-    if (a.wizardState?.isCompleted === true) return true;
+    if (isWizardStateCompleted(a.wizardState)) return true;
     if (a.wizardState?.result && Array.isArray(a.wizardState.result.recommendations) && a.wizardState.result.recommendations.length > 0) return true;
     if (a.systemPrompt && a.systemPrompt.trim().length > 0 && a.targetValues && Object.keys(a.targetValues).length > 0) return true;
 
@@ -325,7 +327,7 @@ export default function Home() {
           const parsed = JSON.parse(storedStates);
           const state = parsed[a.id];
           if (state) {
-            if (state.isCompleted === true) return true;
+            if (isWizardStateCompleted(state)) return true;
             if (state.result && Array.isArray(state.result.recommendations) && state.result.recommendations.length > 0) return true;
             if (state.isCompleted === false) return false;
           }
@@ -657,9 +659,10 @@ export default function Home() {
 
     // Send direct instruction to chat
     const count = readStoredRecommendationCount(selectedAgent);
+    const wording = recommendationCountWording(count, locale);
     const chatMsg = isEn
-      ? `I updated my parameters with constraint: "${name}: ${value}". Please recalibrate and suggest ${count} models adhering strictly to this requirement.`
-      : `Aktualizoval jsem své zadání o parametr: "${name}: ${value}". Prosím přehodnoť svá doporučení a nabídni ${count === 5 ? '5 modelů' : `${count} modely`}, které tento požadavek striktně splňují.`;
+      ? `I updated my parameters with constraint: "${name}: ${value}". Please recalibrate and suggest ${count} ${wording.models} adhering strictly to this requirement.`
+      : `Aktualizoval jsem své zadání o parametr: "${name}: ${value}". Prosím přehodnoť svá doporučení a nabídni ${count} ${wording.models}, které tento požadavek striktně splňují.`;
     handleSendMessage(chatMsg);
   };
 

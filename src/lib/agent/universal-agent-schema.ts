@@ -146,36 +146,143 @@ export function getHumanReadableOptionLabel(q: WizardQuestion, val: any, locale:
 }
 
 /** Allowed numbers of recommended products the user can choose on the last wizard step. */
-export const RECOMMENDATION_COUNT_OPTIONS = [3, 4, 5] as const;
+export const RECOMMENDATION_COUNT_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 export type RecommendationCount = (typeof RECOMMENDATION_COUNT_OPTIONS)[number];
 export const DEFAULT_RECOMMENDATION_COUNT: RecommendationCount = 3;
 
+export interface RecommendationCountWording {
+  bestProducts: string;
+  models: string;
+}
+
+export interface WizardStateCompletionLike {
+  currentStepIndex?: unknown;
+  isCompleted?: unknown;
+  completedPrompt?: unknown;
+}
+
+/**
+ * Recognizes whether a persisted wizard state represents a completed wizard
+ * via its completion flag or compiled prompt, never by step index.
+ */
+export function isWizardStateCompleted(state: WizardStateCompletionLike | null | undefined): boolean {
+  if (!state) return false;
+  if (state.isCompleted === true) return true;
+  return typeof state.completedPrompt === 'string' && state.completedPrompt.trim().length > 0;
+}
+
+/**
+ * Single shared resolver for the wizard's starting step index across all state sources
+ * (explicit prop, localStorage, cloud wizardState, and targetValues fallback).
+ * Always clamps the resulting index to 0..N+1 (where N = stepGroupCount).
+ */
+export function resolveWizardStartStep(
+  stepGroupCount: number,
+  propIndex: number | null | undefined,
+  savedState: WizardStateCompletionLike | null | undefined,
+  initialShowResult?: boolean
+): number {
+  const maxStep = Math.max(1, stepGroupCount + 1);
+  let raw = 0;
+  if (typeof propIndex === 'number' && Number.isFinite(propIndex)) {
+    raw = propIndex;
+  } else if (initialShowResult === false && isWizardStateCompleted(savedState)) {
+    raw = 0;
+  } else if (typeof savedState?.currentStepIndex === 'number' && Number.isFinite(savedState.currentStepIndex)) {
+    raw = savedState.currentStepIndex;
+  }
+  return Math.max(0, Math.min(maxStep, Math.trunc(raw)));
+}
+
 /**
  * Shared validator for the recommendation count (client restore + server routes).
- * Accepts only the integers 3, 4 or 5 (or their plain numeric string form from JSON);
+ * Accepts only the integers 1 to 10 (or their plain numeric string form from JSON);
  * anything else — missing, out of range, fractional, free text — becomes 3.
  */
 export function normalizeRecommendationCount(value: unknown): RecommendationCount {
   let n: number | undefined;
   if (typeof value === 'number') n = value;
   else if (typeof value === 'string' && /^\s*\d+\s*$/.test(value)) n = Number(value);
-  return n === 3 || n === 4 || n === 5 ? n : DEFAULT_RECOMMENDATION_COUNT;
+  if (typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 10) {
+    return n as RecommendationCount;
+  }
+  return DEFAULT_RECOMMENDATION_COUNT;
 }
 
-/** "1 or 2" / "1, 2 or 3" — the counts below n that the agent must not fall back to. */
+/**
+ * Shared wording helper for recommendation counts 1–10 in Czech and English.
+ * Used across the compiled prompt, chat route, agent mission rewrite, and server summary.
+ */
+export function recommendationCountWording(value: unknown, locale: string = 'cs'): RecommendationCountWording {
+  const n = normalizeRecommendationCount(value);
+  if (locale === 'en') {
+    return n === 1
+      ? { bestProducts: 'best product', models: 'model' }
+      : { bestProducts: `${n} best products`, models: 'models' };
+  }
+  if (n === 1) {
+    return { bestProducts: 'nejvhodnější produkt', models: 'model' };
+  }
+  if (n <= 4) {
+    return { bestProducts: `${n} nejvhodnější produkty`, models: 'modely' };
+  }
+  return { bestProducts: `${n} nejvhodnějších produktů`, models: 'modelů' };
+}
+
+/** "1" / "1 or 2" / "1, 2 or 3" — the counts below n that the agent must not fall back to (empty for 1). */
 export function listCountsBelow(n: number, orWord: string): string {
-  const nums = Array.from({ length: n - 1 }, (_, i) => String(i + 1));
+  const nums = Array.from({ length: Math.max(0, n - 1) }, (_, i) => String(i + 1));
   return nums.length > 1 ? `${nums.slice(0, -1).join(', ')} ${orWord} ${nums[nums.length - 1]}` : nums.join('');
 }
 
 /**
  * Agent missions are usually phrased as "recommend 3 best ..." / "Doporuč 3 nejvhodnější ...".
- * For a chosen count other than 3 the phrase follows that count; for 3 the text is returned unchanged.
+ * Rewrites count-bearing phrases to the FR-8 wording for 1–10 while leaving unrelated digits intact.
  */
-export function applyRecommendationCountToText(text: string, n: number): string {
-  if (n === 3 || !text) return text;
+export function applyRecommendationCountToText(text: string, value: unknown): string {
+  const n = normalizeRecommendationCount(value);
+  if (n === DEFAULT_RECOMMENDATION_COUNT || !text) return text;
+
+  const cs = recommendationCountWording(n, 'cs');
+  const en = recommendationCountWording(n, 'en');
+  const csAdj = n >= 5 ? 'nejvhodnějších' : 'nejvhodnější';
+  const csBestAdj = n >= 5 ? 'nejlepších' : 'nejlepší';
+  const csModelsPhrase = n === 1 ? 'nejvhodnější model' : `${n} ${csAdj} ${cs.models}`;
+  const csBestProductsPhrase = n === 1 ? 'nejlepší produkt' : n <= 4 ? `${n} nejlepší produkty` : `${n} nejlepších produktů`;
+  const csBestModelsPhrase = n === 1 ? 'nejlepší model' : `${n} ${csBestAdj} ${cs.models}`;
+  const csChairsPhrase = n === 1
+    ? 'nejvhodnější ergonomickou kancelářskou židli'
+    : n <= 4
+      ? `${n} nejvhodnější ergonomické kancelářské židle`
+      : `${n} nejvhodnějších ergonomických kancelářských židlí`;
+  const csCoffeePhrase = n === 1
+    ? 'nejvhodnější kávovar'
+    : n <= 4
+      ? `${n} nejvhodnější kávovary`
+      : `${n} nejvhodnějších kávovarů`;
+
   return text
-    .replace(/\b3(\s+(?:nejvhodnější|nejlepší|best|most suitable)\b)/gi, `${n}$1`)
+    .replace(/\b3\s+nejvhodnější\s+produkty\b/gi, cs.bestProducts)
+    .replace(/\b3\s+nejvhodnější\s+modely\b/gi, csModelsPhrase)
+    .replace(/\b3\s+nejlepší\s+produkty\b/gi, csBestProductsPhrase)
+    .replace(/\b3\s+nejlepší\s+modely\b/gi, csBestModelsPhrase)
+    .replace(/\b3\s+nejvhodnější\s+ergonomické\s+kancelářské\s+židle\b/gi, csChairsPhrase)
+    .replace(/\b3\s+nejvhodnější\s+kávovary\b/gi, csCoffeePhrase)
+    .replace(/\b3\s+(nejvhodnější|nejlepší|nejlépe\s+hodnocené)\b/gi, (_m, adj: string) => {
+      if (n === 1) return adj;
+      const adjForm = n >= 5
+        ? adj
+            .replace(/nejvhodnější/i, 'nejvhodnějších')
+            .replace(/nejlepší/i, 'nejlepších')
+            .replace(/hodnocené/i, 'hodnocených')
+        : adj;
+      return `${n} ${adjForm}`;
+    })
+    .replace(/\b3\s+best\s+products\b/gi, en.bestProducts)
+    .replace(/\b3\s+best\s+models\b/gi, n === 1 ? 'best model' : `${n} best models`)
+    .replace(/\b3\s+most\s+suitable\s+products\b/gi, n === 1 ? 'most suitable product' : `${n} most suitable products`)
+    .replace(/\b3\s+most\s+suitable\s+models\b/gi, n === 1 ? 'most suitable model' : `${n} most suitable models`)
+    .replace(/\b3(\s+(?:best|most\s+suitable)\b)/gi, (_m, tail: string) => (n === 1 ? tail.trimStart() : `${n}${tail}`))
     .replace(/\b(top|recommend)\s+3\b/gi, `$1 ${n}`);
 }
 
@@ -496,7 +603,33 @@ export function forgeAgentPrompt(
       : `\n### KOMPLETNÍ HISTORIE NÁKUPŮ & KŘÍŽOVÝ KONTEXT UŽIVATELE:\n${list}\n- **ZÁVAZNÁ KŘÍŽOVÁ HARMONIZACE:** Máš k dispozici kompletní historii předchozích nákupů uživatele. Zachovej kontinuitu parametrů napříč kategoriemi (např. přenes šířku a velikost chodidla z bot na kolo do běžeckých bot, zohledni ergonomické nároky z kanceláře do domácího vybavení).\n`;
   }
 
+  const enWording = recommendationCountWording(n, 'en');
+  const csWording = recommendationCountWording(n, 'cs');
   const modelList = Array.from({ length: n }, (_, i) => `Model ${i + 1}`).join(', ');
+  const enBelowClause = n === 1
+    ? ''
+    : ` Under NO circumstances are you allowed to output only ${listCountsBelow(n, 'or')} ${n === 2 ? 'product' : 'products'}!`;
+  const enCapClause = n !== 3 ? ` Return no more than ${n} ${enWording.models}.` : '';
+  const enNicheBlock = n === 1
+    ? `### NICHE CONSTRAINT RELAXATION PROTOCOL:
+If user requirements are extremely narrow or niche such that an exact 100% match does not exist on the active market, provide the closest top-tier market contender as #1 and explicitly explain the trade-off in the rationale.`
+    : `### NICHE CONSTRAINT RELAXATION PROTOCOL:
+If user requirements are extremely narrow or niche such that fewer than ${n} exact 100% matches exist on the active market (e.g. rare vertical dual-drawer air fryers, specific combinations of rare materials or capacity):
+1. Recommend the exact 100% match(es) for slot #1${n >= 3 ? ' (and slot #2 if available)' : ''}.
+2. For remaining slots (#2), provide the closest top-tier market contenders (e.g. closest form-factor, closest volume, or nearest premium alternative), and explicitly explain the trade-off in the rationale (e.g. "Alternative note: While this model features vertical stacked dual baskets, its capacity is 9.5L instead of 10L+"). NEVER omit ${n === 2 ? 'model #2' : `models #2 to #${n}`}!`;
+
+  const csBelowClause = n === 1
+    ? ''
+    : ` Za ŽÁDNÝCH okolností nesmíš vygenerovat pouze ${listCountsBelow(n, 'nebo')} ${n === 2 ? 'model' : csWording.models}!`;
+  const csCapClause = n !== 3 ? ` Vygeneruj nejvýše ${n} ${csWording.models}.` : '';
+  const csNicheBlock = n === 1
+    ? `### PROTOKOL PRO ÚZKÉ / NICHE POŽADAVKY:
+Pokud jsou požadavky uživatele tak specifické či úzké, že na aktivním trhu neexistuje stoprocentní shoda, uveď nejbližší špičkovou tržní alternativu s jasným vysvětlením kompromisu.`
+    : `### PROTOKOL PRO ÚZKÉ / NICHE POŽADAVKY:
+Pokud jsou požadavky uživatele tak specifické či úzké, že na aktivním trhu ${n === 2 ? 'neexistují 2 stoprocentní modely' : `neexistuje ${n} stoprocentních modelů`} (např. vzácné vertikální horkovzdušné fritézy s koši nad sebou, specifické kombinace materiálů a objemu):
+1. Stoprocentní shodu (shody) uveď na pozici #1${n >= 3 ? ' (a případně #2)' : ''}.
+2. ${n === 2 ? 'Na zbývající pozici (#2) doplň nejbližší špičkovou tržní alternativu' : `Na zbývající pozice (#2 až #${n}) doplň nejbližší špičkové tržní alternativy`} (např. nejbližší konstrukční form-factor nebo objem) a v odůvodnění transparentně vysvětli kompromis (např. „Poznámka k alternativě: Model nabízí vertikální uspořádání košů nad sebou, avšak s objemem 9.5 L namísto požadovaných 10+ L“). NIKDY ${n === 2 ? 'položku #2 nevynechávej' : `položky #2 až #${n} nevynechávej`}!`;
+
   const enItems = Array.from({ length: n }, (_, i) => `### ${i + 1}. [Brand & Exact Model Name #${i + 1}] (Match: XX %)
 - **Why this model fits:** Detailed rationale directly referencing the user's specified parameters${i === 0 ? '' : ' (or closest alternative with clear trade-off note)'}.
 - **Key Pros & Advantages:**
@@ -521,16 +654,13 @@ All user-specified parameters and values listed below are STRICTLY BINDING. As a
 
 ### IMMEDIATE RECOMMENDATION DIRECTIVE (DO NOT DELAY WITH PRELIMINARY INTERVIEWS):
 All user-specified parameters, biometrics, preferences, and answers are ALREADY GATHERED and listed below.
-1. PRIMARY MANDATE: You MUST output your top ${n} specific product model recommendations IMMEDIATELY in this first response based on the provided parameters. Do NOT delay or block your recommendations with preliminary questions or conversational interviews.
-2. OPTIONAL REFINEMENT AT THE END: Only AFTER delivering all ${n} full model recommendations with pros/cons, if you notice any subtle or omitted technical nuance (e.g. niche sizing, unusual kitchen clearance, specific accessory compatibility), you may propose 1–2 optional follow-up questions at the very end of your response to allow the user to refine the choice further.
+1. PRIMARY MANDATE: You MUST output your ${n === 1 ? 'top 1' : `top ${n}`} specific product model ${n === 1 ? 'recommendation' : 'recommendations'} IMMEDIATELY in this first response based on the provided parameters. Do NOT delay or block your recommendations with preliminary questions or conversational interviews.
+2. OPTIONAL REFINEMENT AT THE END: Only AFTER delivering ${n === 1 ? 'the full model recommendation' : `all ${n} full model recommendations`} with pros/cons, if you notice any subtle or omitted technical nuance (e.g. niche sizing, unusual kitchen clearance, specific accessory compatibility), you may propose 1–2 optional follow-up questions at the very end of your response to allow the user to refine the choice further.
 
 ### MANDATORY ${n}-MODEL OUTPUT REQUIREMENT:
-You MUST ALWAYS recommend and output EXACTLY ${n} distinct product models (${modelList}). Under NO circumstances are you allowed to output only ${listCountsBelow(n, 'or')} products!${n !== 3 ? ` Return no more than ${n} models.` : ''}
+You MUST ALWAYS recommend and output EXACTLY ${n} distinct product ${enWording.models} (${modelList}).${enBelowClause}${enCapClause}
 
-### NICHE CONSTRAINT RELAXATION PROTOCOL:
-If user requirements are extremely narrow or niche such that fewer than ${n} exact 100% matches exist on the active market (e.g. rare vertical dual-drawer air fryers, specific combinations of rare materials or capacity):
-1. Recommend the exact 100% match(es) for slot #1 (and slot #2 if available).
-2. For remaining slots (${n === 3 ? '#2 and/or #3' : `#2 to #${n}`}), provide the closest top-tier market contenders (e.g. closest form-factor, closest volume, or nearest premium alternative), and explicitly explain the trade-off in the rationale (e.g. "Alternative note: While this model features vertical stacked dual baskets, its capacity is 9.5L instead of 10L+"). NEVER omit models ${n === 3 ? '#2 or #3' : `#2 to #${n}`}!
+${enNicheBlock}
 
 ${answeredBlocks.join('\n')}
 ${ragSection}
@@ -549,7 +679,7 @@ STRICT LINE BREAK DIRECTIVE: You MUST place each section header, why recommended
 # Expert Purchasing Recommendation: ${agent.name}
 
 ## Executive Summary & Selection Rationale
-A concise 2-paragraph expert evaluation explaining how the chosen models fulfill the user's specific parameters and requirements.
+A concise 2-paragraph expert evaluation explaining how the chosen ${enWording.models} fulfill the user's specific parameters and requirements.
 
 ## Top ${n} Recommended Models
 
@@ -568,16 +698,13 @@ Všechny níže uvedené parametry a hodnoty zadané uživatelem v průvodci jso
 
 ### PŘÍMÉ EXPERTNÍ DOPORUČENÍ (NEZDRŽOVAT ÚVODNÍM VYZVÍDÁNÍM):
 Veškeré požadavky, parametry, biometrické míry a odpovědi uživatele jsou již ZADÁNY v sekci níže.
-1. HLAVNÍ INSTRUKCE: V této první odpovědi MUSÍŠ ROVNOU vygenerovat kompletní doporučení s přesně ${n} konkrétními produktovými modely na základě zadaných parametrů. NEZDRŽUJ ani neblokuj doporučení úvodními doplňujícími otázkami či interview.
-2. VOLITELNÉ UPŘESNĚNÍ NA KONCI: Teprve PO dodání všech ${n} doporučených modelů včetně výhod a nevýhod můžeš na samotném konci odpovědi uvést 1–2 volitelné doplňující otázky, pokud vidíš specifickou nuanci (např. nestandardní rozměry, specifická kompatibilita příslušenství), kterou by uživatel mohl chtít dále upřesnit.
+1. HLAVNÍ INSTRUKCE: V této první odpovědi MUSÍŠ ROVNOU vygenerovat kompletní doporučení s přesně ${n} ${n === 1 ? 'konkrétním produktovým modelem' : 'konkrétními produktovými modely'} na základě zadaných parametrů. NEZDRŽUJ ani neblokuj doporučení úvodními doplňujícími otázkami či interview.
+2. VOLITELNÉ UPŘESNĚNÍ NA KONCI: Teprve PO dodání ${n === 1 ? 'doporučeného modelu' : `všech ${n} doporučených modelů`} včetně výhod a nevýhod můžeš na samotném konci odpovědi uvést 1–2 volitelné doplňující otázky, pokud vidíš specifickou nuanci (např. nestandardní rozměry, specifická kompatibilita příslušenství), kterou by uživatel mohl chtít dále upřesnit.
 
 ### GARANCE PŘESNĚ ${n} DOPORUČENÝCH PRODUKTŮ:
-VŽDY MUSÍŠ doporučit a vygenerovat PŘESNĚ ${n} konkrétní produktové modely (${modelList}). Za ŽÁDNÝCH okolností nesmíš vygenerovat pouze ${listCountsBelow(n, 'nebo')} modely!${n !== 3 ? ` Vygeneruj nejvýše ${n} modelů.` : ''}
+VŽDY MUSÍŠ doporučit a vygenerovat PŘESNĚ ${n} ${n === 1 ? 'konkrétní produktový model' : n <= 4 ? 'konkrétní produktové modely' : 'konkrétních produktových modelů'} (${modelList}).${csBelowClause}${csCapClause}
 
-### PROTOKOL PRO ÚZKÉ / NICHE POŽADAVKY:
-Pokud jsou požadavky uživatele tak specifické či úzké, že na aktivním trhu neexistují ${n} stoprocentní modely (např. vzácné vertikální horkovzdušné fritézy s koši nad sebou, specifické kombinace materiálů a objemu):
-1. Stoprocentní shodu (shody) uveď na pozici #1 (a případně #2).
-2. Na zbývající pozici/pozice (${n === 3 ? '#2 a #3' : `#2 až #${n}`}) doplň nejbližší špičkové tržní alternativy (např. nejbližší konstrukční form-factor nebo objem) a v odůvodnění transparentně vysvětli kompromis (např. „Poznámka k alternativě: Model nabízí vertikální uspořádání košů nad sebou, avšak s objemem 9.5 L namísto požadovaných 10+ L“). NIKDY položky ${n === 3 ? '#2 a #3' : `#2 až #${n}`} nevynechávej!
+${csNicheBlock}
 
 ${answeredBlocks.join('\n')}
 ${ragSection}

@@ -5,6 +5,7 @@ import {
   UniversalEvaluationResult, 
   forgeAgentPrompt,
   normalizeRecommendationCount,
+  recommendationCountWording,
 } from '@/lib/agent/universal-agent-schema';
 import { getExtraFallbackRecommendations } from '@/lib/agent/fallback-recommendations';
 
@@ -20,7 +21,7 @@ export async function POST(req: NextRequest) {
     }
 
     const isEn = locale === 'en';
-    // Validated server-side: only 3, 4 or 5 is ever used; anything else (or nothing) becomes 3.
+    // Validated server-side: only integers 1 to 10 are accepted; anything else (or nothing) becomes 3.
     const count = normalizeRecommendationCount(recommendationCount ?? answers?.recommendationCount);
     const constructedPrompt = forgeAgentPrompt(agent, { ...(answers || {}), recommendationCount: count }, ragFacts, locale);
 
@@ -390,17 +391,23 @@ function synthesizeFallbackEvaluation(
     ];
   }
 
+  const enWording = recommendationCountWording(count, 'en');
+  const csWording = recommendationCountWording(count, 'cs');
+  const sizedRecommendations = count < 3
+    ? recommendations.slice(0, count)
+    : count > 3
+      ? [...recommendations, ...getExtraFallbackRecommendations(isShoes ? 'shoes' : isCoffee ? 'coffee' : isChair ? 'chair' : 'generic', isEn, agent)].slice(0, count)
+      : recommendations;
+
   return {
     agentId: agent.id,
     agentName: agent.name,
     category: agent.category,
     evaluatedAt: new Date().toISOString(),
     summaryAssessment: isEn 
-      ? `Based on your profile and ${answeredCount} answered parameters, we evaluated current market models in the ${agent.category} category. Below are your top ${count} tailored product recommendations.`
-      : `Na základě vašeho profilu a ${answeredCount} zodpovězených otázek systém analyzoval aktuální nabídku v kategorii ${agent.category}. ${count === 5 ? 'Níže je vybráno 5 nejvhodnějších modelů' : `Níže jsou vybrány ${count} nejvhodnější modely`}, které nejlépe naplňují vaše specifické požadavky.`,
-    recommendations: count > 3
-      ? [...recommendations, ...getExtraFallbackRecommendations(isShoes ? 'shoes' : isCoffee ? 'coffee' : isChair ? 'chair' : 'generic', isEn, agent)].slice(0, count)
-      : recommendations,
+      ? `Based on your profile and ${answeredCount} answered parameters, we evaluated current market models in the ${agent.category} category. Below ${count === 1 ? `is the ${enWording.bestProducts} tailored for you` : `are the ${enWording.bestProducts} tailored for you`}.`
+      : `Na základě vašeho profilu a ${answeredCount} zodpovězených otázek systém analyzoval aktuální nabídku v kategorii ${agent.category}. ${count === 1 ? `Níže je vybrán ${csWording.bestProducts}` : count <= 4 ? `Níže jsou vybrány ${csWording.bestProducts}` : `Níže je vybráno ${csWording.bestProducts}`}, ${count === 1 ? 'který nejlépe naplňuje' : 'které nejlépe naplňují'} vaše specifické požadavky.`,
+    recommendations: sizedRecommendations,
     contraindicationsOrCaveats: isEn ? [
       'Verify exact dimensional compatibility and return policies before making a final purchase.',
       'This recommendation is independent and does not contain affiliate bias or sponsored placements.',

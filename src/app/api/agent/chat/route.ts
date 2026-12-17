@@ -10,6 +10,7 @@ import {
   resolveAgentIcon,
   getMarketRecencyDirective,
   normalizeRecommendationCount,
+  recommendationCountWording,
   listCountsBelow,
   applyRecommendationCountToText,
 } from '@/lib/agent/universal-agent-schema';
@@ -26,7 +27,7 @@ interface ChatRequestBody {
   providerId?: string;
   locale?: string;
   apiKey?: string;
-  /** Number of recommended products chosen in the wizard (3, 4 or 5); validated server-side. */
+  /** Number of recommended products chosen in the wizard (1–10); validated server-side. */
   recommendationCount?: unknown;
 }
 
@@ -34,7 +35,7 @@ export async function POST(req: NextRequest) {
   try {
     const body: ChatRequestBody = await req.json();
     const { sessionId, message, agent, history = [], ragFacts = [], assessmentContext, providerId, apiKey, locale = "cs" } = body;
-    // Never taken as free text: anything other than 3, 4 or 5 (or a missing value) becomes 3.
+    // Never taken as free text: anything outside integer 1–10 (or a missing value) becomes 3.
     const recommendationCount = normalizeRecommendationCount(body.recommendationCount);
 
     if (!sessionId || typeof message !== 'string') {
@@ -488,12 +489,14 @@ async function executeConversationalLLM(params: {
 }): Promise<string> {
   const { message, agent, history, ragFacts, assessmentContext, providerId, apiKey, locale = "cs" } = params;
   const n = normalizeRecommendationCount(params.recommendationCount);
-  // Count-dependent fragments of the chat rules (identical to the fixed-3 wording when n is 3)
+  const enWording = recommendationCountWording(n, 'en');
+  const csWording = recommendationCountWording(n, 'cs');
+  // Count-dependent fragments of the chat rules (FR-8 / FR-9)
   const itemHeadings = Array.from({ length: n }, (_, i) => `### ${i + 1}.`).join(', ');
-  const slotsEn = n === 3 ? '#2 and #3' : `#2 to #${n}`;
-  const slotsCs = n === 3 ? '#2 a #3' : `#2 až #${n}`;
-  const capEn = n !== 3 ? ` Return no more than ${n} products.` : '';
-  const capCs = n !== 3 ? ` Vygeneruj nejvýše ${n} produktů.` : '';
+  const slotsEn = n === 2 ? '#2' : `#2 to #${n}`;
+  const slotsCs = n === 2 ? '#2' : `#2 až #${n}`;
+  const capEn = n !== 3 ? ` Return no more than ${n} ${enWording.models}.` : '';
+  const capCs = n !== 3 ? ` Vygeneruj nejvýše ${n} ${csWording.models}.` : '';
 
   const domain = classifyDomain(agent, message);
   const relevantFacts = filterDomainRagFacts(ragFacts, domain);
@@ -620,7 +623,7 @@ Přímo mu odpovídej na jeho dotaz, analyzuj doporučené modely a buď jeho ne
       ? (isEn
         ? `\n\n### CONVERSATIONAL DIALOGUE RULES:
 1. ALWAYS respond directly, naturally, and conversationally to what the user wrote (questions, challenges, comparisons, or feedback).
-2. DO NOT output the full initial evaluation report (# Expert Purchasing Recommendation...) or repeat ${n} product cards unless specifically requested.
+2. DO NOT output the full initial evaluation report (# Expert Purchasing Recommendation...) or repeat ${n} ${n === 1 ? 'product card' : 'product cards'} unless specifically requested.
 3. If the user asks why you recommended certain models or brands (e.g. why only one brand was shown), clearly explain the technical and market rationale based on their selected parameters, reliability, and market consensus. Offer to explore other brands if desired.
 4. Keep the tone helpful, objective, and consultative as an expert personal advisor.
 5. Format key technical points with clear Markdown (bullet points, bold highlights).`
@@ -628,14 +631,14 @@ Přímo mu odpovídej na jeho dotaz, analyzuj doporučené modely a buď jeho ne
 
 ### PRAVIDLA PRO KONVERZAČNÍ DIALOG:
 1. VŽDY reaguj přímo, přirozeně a konverzačně na konkrétní dotaz, námitku, srovnání či dotaz uživatele.
-2. NIKDY neopakuj celou úvodní hodnotící zprávu (# Expertní nákupní doporučení...) ani nevypisuj znovu ${n} produktové karty, pokud o ně uživatel výslovně nepožádá.
+2. NIKDY neopakuj celou úvodní hodnotící zprávu (# Expertní nákupní doporučení...) ani nevypisuj znovu ${n === 1 ? '1 produktovou kartu' : n <= 4 ? `${n} produktové karty` : `${n} produktových karet`}, pokud o ně uživatel výslovně nepožádá.
 3. Pokud se uživatel ptá, proč nabízíš konkrétní značku nebo proč chybí jiná značka (např. „proč mi nabízíš pouze duotone?“), věcně a srozumitelně vysvětli důvody na základě jeho parametrů, spolehlivosti a tržních dat. Nabídni možnost prozkoumat nebo doporučit i jiné značky, pokud o to má zájem.
 4. Zachovej roli nezávislého odborného nákupního poradce a konzultanta.
 5. Formátuj odpověď přehledně v Markdownu (odrážky, tučné zvýraznění klíčových parametrů).`)
       : (isEn
         ? `\n\n### CONVERSATIONAL RULES:
 1. ALWAYS respond directly to what the user wrote.
-2. MANDATORY ${n}-MODEL OUTPUT REQUIREMENT: You MUST ALWAYS output EXACTLY ${n} distinct product recommendations (${itemHeadings}). NEVER output only ${listCountsBelow(n, 'or')} products under any circumstances!${capEn} If user criteria are extremely niche (e.g. rare vertical dual-drawer air fryers) such that fewer than ${n} exact 100% matches exist on the active market, provide the exact match as #1, and the closest top-tier market contenders as ${slotsEn} with clear trade-off notes explaining the difference.
+2. MANDATORY ${n}-MODEL OUTPUT REQUIREMENT: You MUST ALWAYS output EXACTLY ${n} distinct product ${n === 1 ? 'recommendation' : 'recommendations'} (${itemHeadings}).${n === 1 ? '' : ` NEVER output only ${listCountsBelow(n, 'or')} ${n === 2 ? 'product' : 'products'} under any circumstances!`}${capEn} ${n === 1 ? 'If user criteria are extremely niche such that no exact 100% match exists on the active market, provide the closest top-tier market contender as #1 with a clear trade-off note explaining the difference.' : `If user criteria are extremely niche (e.g. rare vertical dual-drawer air fryers) such that fewer than ${n} exact 100% matches exist on the active market, provide the exact match as #1, and the closest top-tier market contenders as ${slotsEn} with clear trade-off notes explaining the difference.`}
 3. Format ALL responses clearly in Markdown using headings (##, ###), bold text (**text**), and bullet points.
 4. When recommending products, ALWAYS use this exact structure for each item:
 ### [number]. [Brand Model Name] ([Match: X%])
@@ -651,7 +654,7 @@ Přímo mu odpovídej na jeho dotaz, analyzuj doporučené modely a buď jeho ne
 
 ### PRAVIDLA PRO ODPOVĚDI:
 1. VŽDY reaguj přímo na to, co uživatel napsal.
-2. GARANCE PŘESNĚ ${n} PRODUKTŮ: VŽDY MUSÍŠ doporučit PŘESNĚ ${n} konkrétní produkty (${itemHeadings}). NIKDY neukončuj odpověď po ${listCountsBelow(n, 'nebo')} produktech!${capCs} Pokud uživatel aktualizuje parametry, recalibruje nebo žádá nové návrhy, VŽDY dodej ${n === 3 ? 'kompletní trojici' : `všech ${n} produktů`}. Pokud jsou požadavky extrémně úzké a na trhu nejsou ${n} stoprocentní modely, uveď stoprocentní shodu jako #1 a nejbližší alternativy jako ${slotsCs} s jasným vysvětlením kompromisu.
+2. GARANCE PŘESNĚ ${n} ${n === 1 ? 'PRODUKTU' : 'PRODUKTŮ'}: VŽDY MUSÍŠ doporučit PŘESNĚ ${n} ${n === 1 ? 'konkrétní produkt' : n <= 4 ? 'konkrétní produkty' : 'konkrétních produktů'} (${itemHeadings}).${n === 1 ? '' : ` NIKDY neukončuj odpověď po ${listCountsBelow(n, 'nebo')} ${n === 2 ? 'produktu' : 'produktech'}!`}${capCs} ${n === 1 ? 'Pokud uživatel aktualizuje parametry, recalibruje nebo žádá nový návrh, VŽDY dodej kompletní doporučení. Pokud jsou požadavky extrémně úzké a na trhu není stoprocentní model, uveď nejbližší alternativu jako #1 s jasným vysvětlením kompromisu.' : `Pokud uživatel aktualizuje parametry, recalibruje nebo žádá nové návrhy, VŽDY dodej ${n === 3 ? 'kompletní trojici' : `všech ${n} produktů`}. Pokud jsou požadavky extrémně úzké a na trhu ${n === 2 ? 'nejsou 2 stoprocentní modely' : `není ${n} stoprocentních modelů`}, uveď stoprocentní shodu jako #1 a nejbližší alternativy jako ${slotsCs} s jasným vysvětlením kompromisu.`}
 3. Formátuj VŠECHNY odpovědi přehledně v Markdownu s nadpisy (##, ###), tučným písmem (**text**) a odrážkami.
 4. Při doporučování produktů VŽDY dodržuj tuto přesnou strukturu pro každý produkt:
 ### [číslo]. [Značka Model] (Shoda: X%)
@@ -680,7 +683,7 @@ ${getMarketRecencyDirective(true)}
 ### RESPONSE RULES & STRICT LANGUAGE DIRECTIVE:
 1. CRITICAL LANGUAGE DIRECTIVE: Communicate and output ALL text, executive summaries, product names, rationale, pros & cons, trade-offs, and buying advice STRICTLY in fluent, natural English. Do NOT generate Czech sentences or paragraphs.
 2. ALWAYS respond directly to what the user wrote. Never repeat mechanically.
-${chatIntent === "conversational_dialogue" ? `3. CONVERSATIONAL CONSULTANT: Answer questions, comparisons, and brand inquiries directly without generating a ${n}-product recommendation template unless specifically requested.` : `3. MANDATORY ${n}-MODEL OUTPUT: When recommending products, you MUST ALWAYS provide EXACTLY ${n} distinct models (${itemHeadings}). Never output only ${listCountsBelow(n, 'or')} products.${capEn} If criteria are niche, provide the closest top-tier alternatives for slots ${slotsEn} with clear trade-off notes.`}
+${chatIntent === "conversational_dialogue" ? `3. CONVERSATIONAL CONSULTANT: Answer questions, comparisons, and brand inquiries directly without generating a ${n}-product recommendation template unless specifically requested.` : `3. MANDATORY ${n}-MODEL OUTPUT: When recommending products, you MUST ALWAYS provide EXACTLY ${n} distinct ${enWording.models} (${itemHeadings}).${n === 1 ? '' : ` Never output only ${listCountsBelow(n, 'or')} ${n === 2 ? 'product' : 'products'}.`}${capEn} ${n === 1 ? 'If criteria are niche, provide the closest top-tier alternative for slot #1 with a clear trade-off note.' : `If criteria are niche, provide the closest top-tier alternatives for slots ${slotsEn} with clear trade-off notes.`}`}
 4. Format output clearly in Markdown using headings (###), bold text, and bullet points.
 `.trim() : `
 Jsi ${agentTitle} (${agentRole}) specializovaný na kategorii "${agentCategory}".
@@ -693,7 +696,7 @@ ${formattedFacts || 'Žádná předchozí data zatím nejsou evidována.'}
 ### PRAVIDLA PRO ODPOVĚDI:
 1. CRITICAL LANGUAGE DIRECTIVE: Veškerá doporučení, konkrétní přesné názvy produktových modelů (např. Lenovo Legion Slim 5 16AHR8), odůvodnění, výhody a reakce MUSÍŠ komunikovat a generovat striktně v přirozené češtině (Čeština).
 2. VŽDY reaguj přímo na to, co uživatel napsal. Nikdy se mechanicky neopakuj.
-${chatIntent === "conversational_dialogue" ? `3. KONVERZAČNÍ KONZULTANT: Přímo zodpovídej dotazy uživatele, vysvětluj volbu značek, srovnávej modely a řeš technická specifika bez generování šablony ${n} doporučení, pokud si o ni uživatel výslovně neřekl.` : `3. GARANCE PŘESNĚ ${n} MODELŮ: Při doporučování produktů VŽDY uveď PŘESNĚ ${n} konkrétní modely (${itemHeadings}). Nikdy neukončuj výstup po ${listCountsBelow(n, 'nebo')} modelech.${capCs} Pokud jsou požadavky specifické či úzké, doplň zbývající pozice nejbližšími alternativami s vysvětlením kompromisu.`}
+${chatIntent === "conversational_dialogue" ? `3. KONVERZAČNÍ KONZULTANT: Přímo zodpovídej dotazy uživatele, vysvětluj volbu značek, srovnávej modely a řeš technická specifika bez generování šablony ${n === 1 ? '1 doporučení' : `${n} doporučení`}, pokud si o ni uživatel výslovně neřekl.` : `3. GARANCE PŘESNĚ ${n} ${n === 1 ? 'MODELU' : 'MODELŮ'}: Při doporučování produktů VŽDY uveď PŘESNĚ ${n} ${n === 1 ? 'konkrétní model' : n <= 4 ? 'konkrétní modely' : 'konkrétních modelů'} (${itemHeadings}).${n === 1 ? '' : ` Nikdy neukončuj výstup po ${listCountsBelow(n, 'nebo')} ${n === 2 ? 'modelu' : 'modelech'}.`}${capCs} ${n === 1 ? 'Pokud jsou požadavky specifické či úzké, doplň nejbližší alternativu s vysvětlením kompromisu.' : `Pokud jsou požadavky specifické či úzké, doplň zbývající pozice (${slotsCs}) nejbližšími alternativami s vysvětlením kompromisu.`}`}
 4. Formátuj odpověď přehledně v Markdownu s použitím nadpisů (###), tučného písma a odrážek či číslovaných seznamů.
 `.trim();
   }
