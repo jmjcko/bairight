@@ -1045,7 +1045,13 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
                           : (locale === 'en' ? `Step ${sIdx + 1}` : `Krok ${sIdx + 1}`)
                       }
                     >
-                      <span>{sIdx === 0 ? (locale === 'en' ? 'Baseline' : 'Zkušenost') : sIdx}</span>
+                      <span>
+                        {sIdx === 0
+                          ? (locale === 'en' ? 'Baseline' : 'Zkušenost')
+                          : sIdx === countStepIndex
+                          ? t.recommendationCount.stepChip
+                          : sIdx}
+                      </span>
                     </button>
                   );
                 })}
@@ -1206,12 +1212,17 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
                 /* FINAL STEP (N + 1): Dedicated Recommendation Count Selection (1–10) */
                 <div className="p-6 sm:p-7 rounded-2xl bg-white dark:bg-[#151a22] border border-slate-200 dark:border-slate-800 space-y-5 shadow-xs">
                   <div>
-                    <h2
-                      id="recommendation-count-heading"
-                      className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-2.5 flex-wrap"
-                    >
-                      <span>{t.recommendationCount.label}</span>
-                    </h2>
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <h2
+                        id="recommendation-count-heading"
+                        className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight"
+                      >
+                        {t.recommendationCount.label}
+                      </h2>
+                      <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-md bg-[#0099cc]/10 dark:bg-[#0099cc]/20 text-[#0099cc] dark:text-[#38bdf8] border border-[#0099cc]/30 font-bold tracking-wider">
+                        {t.recommendationCount.stepChip}
+                      </span>
+                    </div>
                     <p
                       id="recommendation-count-hint"
                       className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed"

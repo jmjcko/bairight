@@ -280,10 +280,11 @@ export interface Translations {
     resetProgressConfirm: string;
   };
 
-  /** Ticket #1 — how many products are recommended (3, 4 or 5). `{count}` is replaced at runtime. */
+  /** Ticket #1 / #2 — how many products are recommended (1–10). `{count}` is replaced at runtime. */
   recommendationCount: {
     label: string;
     hint: string;
+    stepChip: string;
     summary: string;
     leaderboardTitle: string;
     mobileToggle: string;
@@ -760,6 +761,7 @@ export const translations: Record<SupportedLocale, Translations> = {
     recommendationCount: {
       label: 'Počet doporučených produktů',
       hint: 'Kolik konkrétních produktů vám agent na konci doporučí.',
+      stepChip: '#doporučení',
       summary: 'Počet doporučených produktů: {count}',
       leaderboardTitle: 'Aktuální žebříček top {count}',
       mobileToggle: 'Parametry & Top {count}',
@@ -1234,6 +1236,7 @@ export const translations: Record<SupportedLocale, Translations> = {
     recommendationCount: {
       label: 'Number of recommended products',
       hint: 'How many specific products the agent will recommend at the end.',
+      stepChip: '#recommendations',
       summary: 'Number of recommended products: {count}',
       leaderboardTitle: 'Top {count} Recommendations',
       mobileToggle: 'Parameters & Top {count}',

@@ -361,4 +361,15 @@ describe('Ticket #2: texts with the count and the new step texts', () => {
     expect(csSummaries.length).toBeLessThanOrEqual(1);
     expect(enSummaries.length).toBeLessThanOrEqual(1);
   });
+
+  it('the count step chip is labeled #doporučení in Czech and #recommendations in English instead of a parameter number', () => {
+    renderWizard();
+    const csChip = screen.getByRole('button', { name: new RegExp(`^Krok ${TOTAL}:`) });
+    expect(csChip.textContent?.trim()).toBe('#doporučení');
+    cleanup();
+    setLocale('en');
+    renderWizard();
+    const enChip = screen.getByRole('button', { name: new RegExp(`^Step ${TOTAL}:`) });
+    expect(enChip.textContent?.trim()).toBe('#recommendations');
+  });
 });
