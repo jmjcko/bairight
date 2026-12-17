@@ -35,6 +35,7 @@ describe('DynamicAgentWizard Unit Test Suite (PRD v1)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.removeItem('bairight_agent_wizard_states');
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => mockEvaluationResponse,
@@ -148,7 +149,7 @@ describe('DynamicAgentWizard Unit Test Suite (PRD v1)', () => {
     );
 
     // Dokončení wizardu
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       fireEvent.click(screen.getByRole('button', { name: /^Pokračovat$/i }));
     }
     fireEvent.click(screen.getByRole('button', { name: /Dokončit a sestavit agenta|Vyhodnotit & Doporučit|Vygenerovat doporučení agenta/i }));
@@ -186,7 +187,7 @@ describe('DynamicAgentWizard Unit Test Suite (PRD v1)', () => {
       />
     );
 
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       fireEvent.click(screen.getByRole('button', { name: /^Pokračovat$/i }));
     }
     fireEvent.click(screen.getByRole('button', { name: /Dokončit a sestavit agenta|Vyhodnotit & Doporučit|Vygenerovat doporučení agenta/i }));
@@ -334,7 +335,7 @@ describe('DynamicAgentWizard Unit Test Suite (PRD v1)', () => {
     );
 
     // Step through the steps to reach results
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       fireEvent.click(screen.getByRole('button', { name: /^Pokračovat$/i }));
     }
 
@@ -671,6 +672,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
     const csLabel = getGroupLabel(group);
     const csHint = getGroupHint(group, getCountRadios());
     cleanup();
+    localStorage.removeItem('bairight_agent_wizard_states');
 
     renderWizard({}, 'en');
     goToLastStep('en');
@@ -1131,6 +1133,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
       goToLastStep('cs');
       const cs = readStep();
       cleanup();
+      localStorage.removeItem('bairight_agent_wizard_states');
       renderWizard({}, 'en');
       goToLastStep('en');
       const en = readStep();
