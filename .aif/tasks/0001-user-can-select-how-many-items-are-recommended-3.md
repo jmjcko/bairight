@@ -203,9 +203,9 @@ The count becomes one more field in the universal-agent wizard answers state. Dy
 - [x] [auto] DOR-CRITIC: Every review question answered
 - [x] [auto] DOR-AI: An AI feature has at least 5 evals, at least 2 of them failure probes
 ## Definition of Done
-- [ ] [auto] DOD-TESTS: All tests pass
-- [ ] [auto] DOD-AC-TESTS: Every [auto] acceptance criterion has a test that names its id
-- [ ] [auto] DOD-LINT: Lint passes (skipped if no lint command)
-- [ ] [auto] DOD-TYPECHECK: Typecheck passes (skipped if no typecheck command)
-- [ ] [auto] DOD-BUILD: Build passes (skipped if no build command)
-- [ ] [human] DOD-HUMAN-AC: Every [human] acceptance criterion is confirmed by the user at Gate 2
+- [x] [auto] DOD-TESTS: All tests pass
+- [x] [auto] DOD-AC-TESTS: Every [auto] acceptance criterion has a test that names its id
+- [x] [auto] DOD-LINT: Lint passes (skipped if no lint command) (skipped: no lint command)
+- [x] [auto] DOD-TYPECHECK: Typecheck passes (skipped if no typecheck command) (skipped: no typecheck command)
+- [x] [auto] DOD-BUILD: Build passes (skipped if no build command) (skipped: no build command)
+- [x] [human] DOD-HUMAN-AC: Every [human] acceptance criterion is confirmed by the user at Gate 2
