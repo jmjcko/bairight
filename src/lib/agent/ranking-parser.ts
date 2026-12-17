@@ -8,7 +8,7 @@ export interface RecommendedProductRankingItem {
 }
 
 /**
- * Extracts the top 3 recommended product choices from the most recent assistant message in chat.
+ * Extracts all ranked recommended product choices (typically 3–5, nothing is cut off) from the most recent assistant message in chat.
  * Scans backwards through the message list so that the ranking dynamically reflects the latest chat turn.
  */
 export function extractRecommendedProductsFromMessages(messages: AgentChatMessage[]): RecommendedProductRankingItem[] {
@@ -49,7 +49,7 @@ export function extractRecommendedProductsFromMessages(messages: AgentChatMessag
           rawName &&
           rawName.length > 2 &&
           !rawName.toLowerCase().startsWith('executive') &&
-          !rawName.toLowerCase().startsWith('top 3') &&
+          !/^top\s*\d+\b/i.test(rawName) &&
           !rawName.toLowerCase().startsWith('doporučené') &&
           !rawName.toLowerCase().startsWith('doporučení') &&
           !rawName.toLowerCase().startsWith('important') &&
@@ -66,7 +66,7 @@ export function extractRecommendedProductsFromMessages(messages: AgentChatMessag
     }
 
     if (items.length > 0) {
-      return items.sort((a, b) => a.rank - b.rank).slice(0, 3);
+      return items.sort((a, b) => a.rank - b.rank);
     }
   }
   return [];

@@ -1,6 +1,9 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { computeAccessibleName, computeAccessibleDescription } from 'dom-accessibility-api';
+import { I18nProvider } from '@/lib/i18n/I18nContext';
+import { translations } from '@/lib/i18n/translations';
 import { DynamicAgentWizard } from '../DynamicAgentWizard';
 import { PRESET_ERGO_CHAIR_AGENT, PRESET_COFFEE_AGENT } from '@/lib/agent/universal-agent-schema';
 
@@ -422,5 +425,332 @@ describe('DynamicAgentWizard Unit Test Suite (PRD v1)', () => {
     // Kliknutí na "Přeskočit krok" posune na další krok (Krok 2)
     fireEvent.click(skipStepBtn);
     expect(screen.getByText(/Krok 3 z/i)).toBeInTheDocument();
+  });
+});
+
+// ===========================================================================
+// Ticket #1 — recommendation count selector (3, 4 or 5) on the last wizard step
+// ===========================================================================
+describe('Ticket #1: recommendation count selector on the last wizard step', () => {
+  const LAST_STEP_INDEX = 4; // baseline step + 4 question steps of PRESET_ERGO_CHAIR_AGENT
+  const evalResponse = {
+    agentId: 'ergo_seating',
+    agentName: 'Ergo',
+    category: 'Ergonomics',
+    evaluatedAt: new Date().toISOString(),
+    summaryAssessment: 'ok',
+    recommendations: [],
+    contraindicationsOrCaveats: [],
+    providerUsed: 'stub',
+    isLiveAI: false,
+  };
+
+  const setLocale = (loc: 'cs' | 'en') => {
+    localStorage.setItem('bairight_locale', loc);
+    document.cookie = `bairight_locale=${loc}; path=/`;
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    setLocale('cs');
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => evalResponse } as Response);
+    window.alert = vi.fn();
+  });
+
+  const renderWizard = (props: Record<string, any> = {}, loc: 'cs' | 'en' = 'cs') => {
+    setLocale(loc);
+    return render(
+      <I18nProvider>
+        <DynamicAgentWizard agent={PRESET_ERGO_CHAIR_AGENT} {...props} />
+      </I18nProvider>
+    );
+  };
+
+  const goToLastStep = (loc: 'cs' | 'en' = 'cs') => {
+    const re = loc === 'en' ? /^Continue$/i : /^Pokračovat$/i;
+    for (let i = 0; i < LAST_STEP_INDEX; i++) {
+      fireEvent.click(screen.getByRole('button', { name: re }));
+    }
+  };
+
+  /** Radios of the count selector, keyed by their value (3, 4, 5). */
+  const getCountRadios = () => {
+    const radios = screen.queryAllByRole('radio');
+    const byValue: Record<number, HTMLElement> = {};
+    for (const r of radios) {
+      const name = computeAccessibleName(r).trim();
+      const m = name.match(/^([345])\b/) || (r.getAttribute('value') || '').match(/^([345])$/);
+      if (m) byValue[Number(m[1])] = r;
+    }
+    return byValue;
+  };
+
+  const getCountGroup = (): HTMLElement => {
+    const radios = getCountRadios();
+    expect(radios[3], 'radio for 3 on the last step').toBeDefined();
+    const group = radios[3].closest('fieldset, [role="radiogroup"], [role="group"]') as HTMLElement | null;
+    expect(group, 'selector is wrapped in a fieldset / radiogroup').not.toBeNull();
+    return group!;
+  };
+
+  const getGroupLabel = (group: HTMLElement): string => {
+    if (group.tagName === 'FIELDSET') {
+      const legend = group.querySelector('legend');
+      if (legend && legend.textContent?.trim()) return legend.textContent.trim();
+    }
+    return computeAccessibleName(group).trim();
+  };
+
+  const getGroupHint = (group: HTMLElement, radios: Record<number, HTMLElement>): string => {
+    const described = computeAccessibleDescription(group).trim() || computeAccessibleDescription(radios[3]).trim();
+    if (described) return described;
+    const p = group.querySelector('p');
+    return p?.textContent?.trim() || '';
+  };
+
+  const collectStrings = (obj: unknown, out: string[] = []): string[] => {
+    if (typeof obj === 'string') out.push(obj.trim());
+    else if (obj && typeof obj === 'object') for (const v of Object.values(obj)) collectStrings(v, out);
+    return out;
+  };
+
+  const textNodesOutside = (container: HTMLElement, re: RegExp): number => {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let count = 0;
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      if (container.contains(node)) continue;
+      if (re.test(node.textContent || '')) count++;
+    }
+    return count;
+  };
+
+  it('AC-1: the last step shows a 3/4/5 selector with 3 preselected, a label and a one-line hint, no icons or emojis', () => {
+    renderWizard();
+    goToLastStep();
+
+    const radios = getCountRadios();
+    expect(Object.keys(radios).sort()).toEqual(['3', '4', '5']);
+    expect(radios[3]).toBeChecked();
+    expect(radios[4]).not.toBeChecked();
+    expect(radios[5]).not.toBeChecked();
+
+    const group = getCountGroup();
+    expect(getGroupLabel(group).length).toBeGreaterThan(0);
+    const hint = getGroupHint(group, radios);
+    expect(hint.length).toBeGreaterThan(0);
+    expect(hint).not.toContain('\n');
+
+    expect(group.querySelector('svg, img')).toBeNull();
+    expect(group.textContent || '').not.toMatch(/\p{Extended_Pictographic}/u);
+  });
+
+  it('AC-1: the selector is not shown on earlier steps', () => {
+    renderWizard();
+    fireEvent.click(screen.getByRole('button', { name: /^Pokračovat$/i }));
+    expect(Object.keys(getCountRadios())).toHaveLength(0);
+  });
+
+  it('AC-2: choosing 5 is reflected in the summary shown before submit', () => {
+    renderWizard();
+    goToLastStep();
+    const group = getCountGroup();
+    const before = textNodesOutside(group, /\b5\b/);
+    fireEvent.click(getCountRadios()[5]);
+    expect(getCountRadios()[5]).toBeChecked();
+    const after = textNodesOutside(group, /\b5\b/);
+    expect(after).toBeGreaterThan(before);
+  });
+
+  it('AC-3: the chosen 4 is kept after going back and changing an answer', () => {
+    renderWizard();
+    goToLastStep();
+    fireEvent.click(getCountRadios()[4]);
+    expect(getCountRadios()[4]).toBeChecked();
+
+    // Go back one step and change the slider answer there
+    fireEvent.click(screen.getByRole('button', { name: /Předchozí krok/i }));
+    const slider = screen.getAllByRole('slider')[0];
+    fireEvent.change(slider, { target: { value: '175' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Pokračovat$/i }));
+
+    const radios = getCountRadios();
+    expect(radios[4]).toBeChecked();
+    expect(radios[3]).not.toBeChecked();
+  });
+
+  it('AC-3: the chosen count is sent with the answers when the wizard is submitted', async () => {
+    renderWizard();
+    goToLastStep();
+    fireEvent.click(getCountRadios()[4]);
+    fireEvent.click(screen.getByRole('button', { name: /Vygenerovat doporučení agenta/i }));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    const call = (global.fetch as any).mock.calls.find((c: any[]) => String(c[0]).includes('evaluate-universal-agent'));
+    const body = JSON.parse(call[1].body);
+    expect(body.answers.recommendationCount).toBe(4);
+  });
+
+  it('AC-4: a brand new wizard starts at 3, even if another agent saved a different count', () => {
+    localStorage.setItem('bairight_agent_wizard_states', JSON.stringify({
+      some_other_agent: { answers: { recommendationCount: 5 }, currentStepIndex: 2, isCompleted: false },
+    }));
+    renderWizard();
+    goToLastStep();
+    expect(getCountRadios()[3]).toBeChecked();
+  });
+
+  it('AC-4: a restored session without a count uses 3', async () => {
+    localStorage.setItem('bairight_agent_wizard_states', JSON.stringify({
+      ergo_seating: {
+        answers: { daily_hours: 9, spine_pain_areas: ['lumbar_pain'], body_height_cm: 182, chair_budget: ['mid_tier'] },
+        currentStepIndex: LAST_STEP_INDEX,
+        isCompleted: false,
+      },
+    }));
+    renderWizard({ initialStepIndex: LAST_STEP_INDEX });
+    expect(getCountRadios()[3]).toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: /Vygenerovat doporučení agenta/i }));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    const call = (global.fetch as any).mock.calls.find((c: any[]) => String(c[0]).includes('evaluate-universal-agent'));
+    expect(JSON.parse(call[1].body).answers.recommendationCount).toBe(3);
+  });
+
+  it('AC-4: saved answers without a count (initialSavedAnswers) use 3; an invalid saved value also uses 3', () => {
+    renderWizard({
+      initialSavedAnswers: { daily_hours: 9, chair_budget: ['mid_tier'] },
+      initialStepIndex: LAST_STEP_INDEX,
+    });
+    expect(getCountRadios()[3]).toBeChecked();
+    cleanup();
+
+    renderWizard({
+      initialSavedAnswers: { daily_hours: 9, chair_budget: ['mid_tier'], recommendationCount: 9 },
+      initialStepIndex: LAST_STEP_INDEX,
+    });
+    expect(getCountRadios()[3]).toBeChecked();
+  });
+
+  it('AC-4: a saved count is restored together with the other answers', () => {
+    localStorage.setItem('bairight_agent_wizard_states', JSON.stringify({
+      ergo_seating: {
+        answers: { daily_hours: 9, chair_budget: ['mid_tier'], recommendationCount: 5 },
+        currentStepIndex: LAST_STEP_INDEX,
+        isCompleted: false,
+      },
+    }));
+    renderWizard({ initialStepIndex: LAST_STEP_INDEX });
+    expect(getCountRadios()[5]).toBeChecked();
+  });
+
+  it('AC-4: the chosen count is saved with the wizard answers in localStorage', () => {
+    renderWizard();
+    goToLastStep();
+    fireEvent.click(getCountRadios()[5]);
+    const stored = JSON.parse(localStorage.getItem('bairight_agent_wizard_states') || '{}');
+    expect(stored.ergo_seating?.answers?.recommendationCount).toBe(5);
+  });
+
+  it('AC-12: label and hint come from the translation file and exist in Czech and English', () => {
+    renderWizard({}, 'cs');
+    goToLastStep('cs');
+    let group = getCountGroup();
+    const csLabel = getGroupLabel(group);
+    const csHint = getGroupHint(group, getCountRadios());
+    cleanup();
+
+    renderWizard({}, 'en');
+    goToLastStep('en');
+    group = getCountGroup();
+    const enLabel = getGroupLabel(group);
+    const enHint = getGroupHint(group, getCountRadios());
+
+    const csStrings = new Set(collectStrings(translations.cs));
+    const enStrings = new Set(collectStrings(translations.en));
+    expect(csStrings.has(csLabel), `cs label "${csLabel}" in translations.cs`).toBe(true);
+    expect(enStrings.has(enLabel), `en label "${enLabel}" in translations.en`).toBe(true);
+    expect(csStrings.has(csHint), `cs hint "${csHint}" in translations.cs`).toBe(true);
+    expect(enStrings.has(enHint), `en hint "${enHint}" in translations.en`).toBe(true);
+    expect(csLabel).not.toBe(enLabel);
+    expect(csHint).not.toBe(enHint);
+    setLocale('cs');
+  });
+
+  it('AC-12: the translation file keeps full cs/en key parity', () => {
+    const keyPaths = (obj: any, prefix = ''): string[] =>
+      Object.entries(obj).flatMap(([k, v]) =>
+        v && typeof v === 'object' && !Array.isArray(v) ? keyPaths(v, `${prefix}${k}.`) : [`${prefix}${k}`]
+      );
+    expect(keyPaths(translations.cs).sort()).toEqual(keyPaths(translations.en).sort());
+  });
+
+  it('AC-13: every value can be focused and selected with the keyboard, with an accessible name and a selected state', () => {
+    renderWizard();
+    goToLastStep();
+    const group = getCountGroup();
+    expect(getGroupLabel(group).length).toBeGreaterThan(0);
+
+    const radios = getCountRadios();
+    const nativeNames = new Set<string>();
+    for (const n of [3, 4, 5] as const) {
+      const radio = radios[n];
+      expect(computeAccessibleName(radio).trim().length).toBeGreaterThan(0);
+      expect(radio).not.toBeDisabled();
+      radio.focus();
+      expect(document.activeElement).toBe(radio);
+
+      if (radio instanceof HTMLInputElement && radio.type === 'radio') {
+        nativeNames.add(radio.name);
+        // Space on a focused native radio activates it (dispatched as click in browsers)
+        fireEvent.keyDown(radio, { key: ' ', code: 'Space' });
+        fireEvent.keyUp(radio, { key: ' ', code: 'Space' });
+        fireEvent.click(radio);
+      } else {
+        fireEvent.keyDown(radio, { key: ' ', code: 'Space' });
+      }
+      const fresh = getCountRadios();
+      expect(fresh[n]).toBeChecked();
+      for (const other of [3, 4, 5].filter((x) => x !== n)) {
+        expect(fresh[other]).not.toBeChecked();
+      }
+    }
+    // Native radios must share one group name so arrow keys move between them
+    if (nativeNames.size > 0) expect(nativeNames.size).toBe(1);
+  });
+
+  it('AC-13: custom radios support arrow-key navigation inside the group', () => {
+    renderWizard();
+    goToLastStep();
+    const radios = getCountRadios();
+    if (radios[3] instanceof HTMLInputElement) {
+      // Native radio inputs get arrow-key behaviour from the browser; the shared name is checked above.
+      expect(radios[3].type).toBe('radio');
+      return;
+    }
+    radios[3].focus();
+    fireEvent.keyDown(radios[3], { key: 'ArrowRight' });
+    expect(getCountRadios()[4]).toBeChecked();
+    fireEvent.keyDown(getCountRadios()[4], { key: 'ArrowRight' });
+    expect(getCountRadios()[5]).toBeChecked();
+  });
+
+  it('AC-14: submitting with a count makes one evaluation call and adds only the count to the saved answers', async () => {
+    renderWizard();
+    goToLastStep();
+    fireEvent.click(getCountRadios()[5]);
+    fireEvent.click(screen.getByRole('button', { name: /Vygenerovat doporučení agenta/i }));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+
+    const evalCalls = (global.fetch as any).mock.calls.filter((c: any[]) => String(c[0]).includes('/api/agent/'));
+    expect(evalCalls).toHaveLength(1);
+    const body = JSON.parse(evalCalls[0][1].body);
+    expect(body.answers.recommendationCount).toBe(5);
+
+    const questionIds = new Set(PRESET_ERGO_CHAIR_AGENT.questions.map((q) => q.id));
+    const allowedExtra = new Set(['recommendationCount', 'baselineModel', 'baselineLikes', 'baselineDislikes', 'customParameters']);
+    const extraKeys = Object.keys(body.answers).filter((k) => !questionIds.has(k));
+    for (const k of extraKeys) expect(allowedExtra.has(k), `unexpected stored answer key ${k}`).toBe(true);
+    expect(typeof body.answers.recommendationCount).toBe('number');
   });
 });

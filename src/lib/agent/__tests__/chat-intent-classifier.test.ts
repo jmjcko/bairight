@@ -129,3 +129,34 @@ Parameters:
     });
   });
 });
+
+describe('chat-intent-classifier: recommendation count 3–5 (ticket #1)', () => {
+  it('AC-5: explicit requests for 4 or 5 recommendations are recommendation requests', () => {
+    const requests = [
+      'Recommend 4 models',
+      'give me 5 recommendations',
+      'show me the top 5',
+      'top 4 please',
+      'Doporuč mi 5 modelů',
+      'Doporuč mi 4 modely',
+      'chci 5 nových doporučení',
+      'navrhni 4 produkty',
+      'Please recommend your top 4 specific product choices based on my parameters from the wizard.',
+      'Please recommend your top 5 specific product choices based on my parameters from the wizard.',
+    ];
+    for (const r of requests) {
+      expect(classifyChatIntent(r), r).toBe('recommendation_request');
+    }
+  });
+
+  it('AC-5: existing requests for 3 recommendations keep working', () => {
+    expect(classifyChatIntent('Doporuč mi 3 modely')).toBe('recommendation_request');
+    expect(classifyChatIntent('top 3')).toBe('recommendation_request');
+    expect(classifyChatIntent('Please recommend your top 3 specific product choices based on my parameters from the wizard.')).toBe('recommendation_request');
+  });
+
+  it('AC-5: questions mentioning a number stay conversational', () => {
+    expect(classifyChatIntent('proč mi nabízíš pouze duotone?')).toBe('conversational_dialogue');
+    expect(classifyChatIntent('Why is model 4 so expensive?')).toBe('conversational_dialogue');
+  });
+});

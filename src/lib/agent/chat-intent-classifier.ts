@@ -6,7 +6,7 @@
  * 1. 'conversational_dialogue': Direct questions, explanations (e.g. "proč mi nabízíš pouze duotone?",
  *    "proč je to tak drahé?", "jaký je rozdíl mezi X a Y"), comparisons, technical inquiries,
  *    feedback, or questions challenging existing recommendations.
- * 2. 'recommendation_request': Explicit requests to generate or re-evaluate 3 product recommendations
+ * 2. 'recommendation_request': Explicit requests to generate or re-evaluate 3–5 product recommendations
  *    (e.g. "doporuč mi 3 modely", "proveď průzkum znovu", "chci 3 nová doporučení", "re-run research").
  */
 
@@ -35,7 +35,7 @@ export function stripReportTemplateFromPrompt(rawPrompt: string): string {
 }
 
 /**
- * Classifies whether a user message in chat is an explicit request for fresh/updated 3-model recommendations,
+ * Classifies whether a user message in chat is an explicit request for fresh/updated 3–5 model recommendations,
  * or a conversational inquiry/question.
  */
 export function classifyChatIntent(message: string): ChatIntent {
@@ -75,13 +75,13 @@ export function classifyChatIntent(message: string): ChatIntent {
     // If the question is questioning existing results, it is ALWAYS conversational
     // UNLESS it explicitly commands a fresh batch of 3 models:
     // e.g. "proč mi místo toho nenavrhneš 3 jiné modely?"
-    const explicitlyCommands3New = /(?:doporuc|navrhni|vygeneruj|recommend|give\s+me)\s+(?:mi\s+)?(?:dalsi|jine|nove|3|tri|other|new)\s+(?:modely|produkty|vyber|alternativy|models|products|alternatives)/i.test(norm);
+    const explicitlyCommands3New = /(?:doporuc|navrhni|vygeneruj|recommend|give\s+me)\s+(?:mi\s+)?(?:dalsi|jine|nove|[345]|tri|ctyri|pet|other|new)\s+(?:modely|produkty|vyber|alternativy|models|products|alternatives)/i.test(norm);
     if (!explicitlyCommands3New) {
       return 'conversational_dialogue';
     }
   }
 
-  // 2. Explicit triggers for generating full 3 product recommendations
+  // 2. Explicit triggers for generating full 3–5 product recommendations
   const recommendationTriggers: RegExp[] = [
     // Re-run research / retry commands
     /(?:proved|spust|udelej)\s+(?:prosim\s+)?(?:pruzkum|vyhledavani|vyber|resersi).*(?:znovu|opet)/i,
@@ -90,17 +90,17 @@ export function classifyChatIntent(message: string): ChatIntent {
     /(?:prehodnot|re-?evaluate)\s+(?:doporuceni|vyber|recommendations)/i,
     
     // Explicit commands asking for 3 models / products / alternatives (flexible word ordering)
-    /(?:doporuc|navrhni|ukaz|vyber|vygeneruj|recommend|suggest|give\s+me|show\s+me)\b.*?\b(?:3|tri|three)\b.*?\b(?:modely|produkty|kousky|moznosti|alternativy|models|products|options|alternatives)\b/i,
-    /\b(?:3|tri|three)\b.*?\b(?:doporuc|navrhni|ukaz|vyber|vygeneruj|recommend|suggest)\b.*?\b(?:modely|produkty|kousky|moznosti|alternativy|models|products|options|alternatives)\b/i,
+    /(?:doporuc|navrhni|ukaz|vyber|vygeneruj|recommend|suggest|give\s+me|show\s+me)\b.*?\b(?:[345]|tri|ctyri|pet|three|four|five)\b.*?\b(?:modely|modelu|produkty|produktu|kousky|moznosti|alternativy|models|products|options|alternatives)\b/i,
+    /\b(?:[345]|tri|ctyri|pet|three|four|five)\b.*?\b(?:doporuc|navrhni|ukaz|vyber|vygeneruj|recommend|suggest)\b.*?\b(?:modely|modelu|produkty|produktu|kousky|moznosti|alternativy|models|products|options|alternatives)\b/i,
     
     // Explicit request for 3 recommendations
-    /(?:chci|dej\s+mi|give\s+me)\s+(?:3|tri|three)\s+(?:nova\s+|konkretni\s+|jina\s+)?(?:doporuceni|recommendations)/i,
+    /(?:chci|dej\s+mi|give\s+me)\s+(?:[345]|tri|ctyri|pet|three|four|five)\s+(?:nova\s+|novych\s+|konkretni\s+|konkretnich\s+|jina\s+|jinych\s+)?(?:doporuceni|recommendations)/i,
 
     // Standalone "top 3" request
-    /\btop\s*3\b/i,
-    /\bnejlepsi\s+3\b/i,
-    /\b3\s+nejlepsi\s+(?:modely|produkty)\b/i,
-    /\b3\s+best\s+(?:models|products)\b/i,
+    /\btop\s*[345]\b/i,
+    /\bnejlepsi\s+[345]\b/i,
+    /\b[345]\s+nejlepsi(?:ch)?\s+(?:modely|modelu|produkty|produktu)\b/i,
+    /\b[345]\s+best\s+(?:models|products)\b/i,
     
     // Quick prompt triggers from wizard
     /na\s+zaklade.*(?:doporuc|navrhni|vyber|vygeneruj)/i,

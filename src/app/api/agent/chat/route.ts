@@ -4,7 +4,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ProfileStorageManager } from '@/lib/storage/profile-storage';
 import { extractBiomechanicalProfileUpdates } from '@/lib/agent/state-machine';
 import { AgentChatMessage } from '@/lib/agent/types';
-import { UniversalAgentDefinition, resolveAgentIcon, getMarketRecencyDirective } from '@/lib/agent/universal-agent-schema';
+import {
+  UniversalAgentDefinition,
+  UniversalRecommendationItem,
+  resolveAgentIcon,
+  getMarketRecencyDirective,
+  normalizeRecommendationCount,
+  listCountsBelow,
+  applyRecommendationCountToText,
+} from '@/lib/agent/universal-agent-schema';
+import { getExtraFallbackRecommendations, FallbackDomain } from '@/lib/agent/fallback-recommendations';
 import { classifyChatIntent, stripReportTemplateFromPrompt, ChatIntent } from '@/lib/agent/chat-intent-classifier';
 
 interface ChatRequestBody {
@@ -17,12 +26,16 @@ interface ChatRequestBody {
   providerId?: string;
   locale?: string;
   apiKey?: string;
+  /** Number of recommended products chosen in the wizard (3, 4 or 5); validated server-side. */
+  recommendationCount?: unknown;
 }
 
 export async function POST(req: NextRequest) {
   try {
     const body: ChatRequestBody = await req.json();
     const { sessionId, message, agent, history = [], ragFacts = [], assessmentContext, providerId, apiKey, locale = "cs" } = body;
+    // Never taken as free text: anything other than 3, 4 or 5 (or a missing value) becomes 3.
+    const recommendationCount = normalizeRecommendationCount(body.recommendationCount);
 
     if (!sessionId || typeof message !== 'string') {
       return NextResponse.json(
@@ -71,6 +84,7 @@ export async function POST(req: NextRequest) {
           providerId: effectiveProviderId,
           apiKey: effectiveKey,
           locale,
+          recommendationCount,
         });
       } catch (llmErr: any) {
         console.warn('Live LLM conversation call failed:', llmErr);
@@ -218,6 +232,7 @@ Zkontrolujte prosím svůj klíč a nastavení v menu BYOK v záhlaví aplikace,
         ragFacts,
         assessmentContext,
         locale,
+        recommendationCount,
       });
     } else if (!effectiveKey) {
       assistantContent = locale === 'en'
@@ -266,6 +281,7 @@ Vyčkejte prosím několik sekund a pošlete svůj dotaz znovu.`;
           assessmentContext,
           locale,
           chatIntent,
+          recommendationCount,
         });
       }
     }
@@ -468,8 +484,16 @@ async function executeConversationalLLM(params: {
   providerId?: string;
   apiKey: string;
   locale?: string;
+  recommendationCount?: number;
 }): Promise<string> {
   const { message, agent, history, ragFacts, assessmentContext, providerId, apiKey, locale = "cs" } = params;
+  const n = normalizeRecommendationCount(params.recommendationCount);
+  // Count-dependent fragments of the chat rules (identical to the fixed-3 wording when n is 3)
+  const itemHeadings = Array.from({ length: n }, (_, i) => `### ${i + 1}.`).join(', ');
+  const slotsEn = n === 3 ? '#2 and #3' : `#2 to #${n}`;
+  const slotsCs = n === 3 ? '#2 a #3' : `#2 až #${n}`;
+  const capEn = n !== 3 ? ` Return no more than ${n} products.` : '';
+  const capCs = n !== 3 ? ` Vygeneruj nejvýše ${n} produktů.` : '';
 
   const domain = classifyDomain(agent, message);
   const relevantFacts = filterDomainRagFacts(ragFacts, domain);
@@ -493,9 +517,12 @@ async function executeConversationalLLM(params: {
     || rawAgentSystemPrompt.includes('STRIKTNÍ A ZÁVAZNÉ POŽADAVKY UŽIVATELE')
     || rawAgentSystemPrompt.includes('REQUIRED RESPONSE FORMAT')
     || rawAgentSystemPrompt.includes('POŽADOVANÝ FORMÁT ODPOVĚDI');
-  const agentDirective = chatIntent === 'conversational_dialogue'
-    ? stripReportTemplateFromPrompt(rawAgentSystemPrompt || agentRole)
-    : (rawAgentSystemPrompt || agentRole);
+  const agentDirective = applyRecommendationCountToText(
+    chatIntent === 'conversational_dialogue'
+      ? stripReportTemplateFromPrompt(rawAgentSystemPrompt || agentRole)
+      : (rawAgentSystemPrompt || agentRole),
+    n
+  );
 
   const formattedFacts = relevantFacts
     .map((f) => `- [${f.category || 'profil'}] ${f.label ? f.label + ': ' : ''}${f.value || f.fact}`)
@@ -593,7 +620,7 @@ Přímo mu odpovídej na jeho dotaz, analyzuj doporučené modely a buď jeho ne
       ? (isEn
         ? `\n\n### CONVERSATIONAL DIALOGUE RULES:
 1. ALWAYS respond directly, naturally, and conversationally to what the user wrote (questions, challenges, comparisons, or feedback).
-2. DO NOT output the full initial evaluation report (# Expert Purchasing Recommendation...) or repeat 3 product cards unless specifically requested.
+2. DO NOT output the full initial evaluation report (# Expert Purchasing Recommendation...) or repeat ${n} product cards unless specifically requested.
 3. If the user asks why you recommended certain models or brands (e.g. why only one brand was shown), clearly explain the technical and market rationale based on their selected parameters, reliability, and market consensus. Offer to explore other brands if desired.
 4. Keep the tone helpful, objective, and consultative as an expert personal advisor.
 5. Format key technical points with clear Markdown (bullet points, bold highlights).`
@@ -601,14 +628,14 @@ Přímo mu odpovídej na jeho dotaz, analyzuj doporučené modely a buď jeho ne
 
 ### PRAVIDLA PRO KONVERZAČNÍ DIALOG:
 1. VŽDY reaguj přímo, přirozeně a konverzačně na konkrétní dotaz, námitku, srovnání či dotaz uživatele.
-2. NIKDY neopakuj celou úvodní hodnotící zprávu (# Expertní nákupní doporučení...) ani nevypisuj znovu 3 produktové karty, pokud o ně uživatel výslovně nepožádá.
+2. NIKDY neopakuj celou úvodní hodnotící zprávu (# Expertní nákupní doporučení...) ani nevypisuj znovu ${n} produktové karty, pokud o ně uživatel výslovně nepožádá.
 3. Pokud se uživatel ptá, proč nabízíš konkrétní značku nebo proč chybí jiná značka (např. „proč mi nabízíš pouze duotone?“), věcně a srozumitelně vysvětli důvody na základě jeho parametrů, spolehlivosti a tržních dat. Nabídni možnost prozkoumat nebo doporučit i jiné značky, pokud o to má zájem.
 4. Zachovej roli nezávislého odborného nákupního poradce a konzultanta.
 5. Formátuj odpověď přehledně v Markdownu (odrážky, tučné zvýraznění klíčových parametrů).`)
       : (isEn
         ? `\n\n### CONVERSATIONAL RULES:
 1. ALWAYS respond directly to what the user wrote.
-2. MANDATORY 3-MODEL OUTPUT REQUIREMENT: You MUST ALWAYS output EXACTLY 3 distinct product recommendations (### 1., ### 2., ### 3.). NEVER output only 1 or 2 products under any circumstances! If user criteria are extremely niche (e.g. rare vertical dual-drawer air fryers) such that fewer than 3 exact 100% matches exist on the active market, provide the exact match as #1, and the closest top-tier market contenders as #2 and #3 with clear trade-off notes explaining the difference.
+2. MANDATORY ${n}-MODEL OUTPUT REQUIREMENT: You MUST ALWAYS output EXACTLY ${n} distinct product recommendations (${itemHeadings}). NEVER output only ${listCountsBelow(n, 'or')} products under any circumstances!${capEn} If user criteria are extremely niche (e.g. rare vertical dual-drawer air fryers) such that fewer than ${n} exact 100% matches exist on the active market, provide the exact match as #1, and the closest top-tier market contenders as ${slotsEn} with clear trade-off notes explaining the difference.
 3. Format ALL responses clearly in Markdown using headings (##, ###), bold text (**text**), and bullet points.
 4. When recommending products, ALWAYS use this exact structure for each item:
 ### [number]. [Brand Model Name] ([Match: X%])
@@ -624,7 +651,7 @@ Přímo mu odpovídej na jeho dotaz, analyzuj doporučené modely a buď jeho ne
 
 ### PRAVIDLA PRO ODPOVĚDI:
 1. VŽDY reaguj přímo na to, co uživatel napsal.
-2. GARANCE PŘESNĚ 3 PRODUKTŮ: VŽDY MUSÍŠ doporučit PŘESNĚ 3 konkrétní produkty (### 1., ### 2., ### 3.). NIKDY neukončuj odpověď po 1 nebo 2 produktech! Pokud uživatel aktualizuje parametry, recalibruje nebo žádá nové návrhy, VŽDY dodej kompletní trojici. Pokud jsou požadavky extrémně úzké a na trhu nejsou 3 stoprocentní modely, uveď stoprocentní shodu jako #1 a nejbližší alternativy jako #2 a #3 s jasným vysvětlením kompromisu.
+2. GARANCE PŘESNĚ ${n} PRODUKTŮ: VŽDY MUSÍŠ doporučit PŘESNĚ ${n} konkrétní produkty (${itemHeadings}). NIKDY neukončuj odpověď po ${listCountsBelow(n, 'nebo')} produktech!${capCs} Pokud uživatel aktualizuje parametry, recalibruje nebo žádá nové návrhy, VŽDY dodej ${n === 3 ? 'kompletní trojici' : `všech ${n} produktů`}. Pokud jsou požadavky extrémně úzké a na trhu nejsou ${n} stoprocentní modely, uveď stoprocentní shodu jako #1 a nejbližší alternativy jako ${slotsCs} s jasným vysvětlením kompromisu.
 3. Formátuj VŠECHNY odpovědi přehledně v Markdownu s nadpisy (##, ###), tučným písmem (**text**) a odrážkami.
 4. Při doporučování produktů VŽDY dodržuj tuto přesnou strukturu pro každý produkt:
 ### [číslo]. [Značka Model] (Shoda: X%)
@@ -653,7 +680,7 @@ ${getMarketRecencyDirective(true)}
 ### RESPONSE RULES & STRICT LANGUAGE DIRECTIVE:
 1. CRITICAL LANGUAGE DIRECTIVE: Communicate and output ALL text, executive summaries, product names, rationale, pros & cons, trade-offs, and buying advice STRICTLY in fluent, natural English. Do NOT generate Czech sentences or paragraphs.
 2. ALWAYS respond directly to what the user wrote. Never repeat mechanically.
-${chatIntent === "conversational_dialogue" ? "3. CONVERSATIONAL CONSULTANT: Answer questions, comparisons, and brand inquiries directly without generating a 3-product recommendation template unless specifically requested." : "3. MANDATORY 3-MODEL OUTPUT: When recommending products, you MUST ALWAYS provide EXACTLY 3 distinct models (### 1., ### 2., ### 3.). Never output only 1 or 2 products. If criteria are niche, provide the closest top-tier alternatives for slots #2 and #3 with clear trade-off notes."}
+${chatIntent === "conversational_dialogue" ? `3. CONVERSATIONAL CONSULTANT: Answer questions, comparisons, and brand inquiries directly without generating a ${n}-product recommendation template unless specifically requested.` : `3. MANDATORY ${n}-MODEL OUTPUT: When recommending products, you MUST ALWAYS provide EXACTLY ${n} distinct models (${itemHeadings}). Never output only ${listCountsBelow(n, 'or')} products.${capEn} If criteria are niche, provide the closest top-tier alternatives for slots ${slotsEn} with clear trade-off notes.`}
 4. Format output clearly in Markdown using headings (###), bold text, and bullet points.
 `.trim() : `
 Jsi ${agentTitle} (${agentRole}) specializovaný na kategorii "${agentCategory}".
@@ -666,7 +693,7 @@ ${formattedFacts || 'Žádná předchozí data zatím nejsou evidována.'}
 ### PRAVIDLA PRO ODPOVĚDI:
 1. CRITICAL LANGUAGE DIRECTIVE: Veškerá doporučení, konkrétní přesné názvy produktových modelů (např. Lenovo Legion Slim 5 16AHR8), odůvodnění, výhody a reakce MUSÍŠ komunikovat a generovat striktně v přirozené češtině (Čeština).
 2. VŽDY reaguj přímo na to, co uživatel napsal. Nikdy se mechanicky neopakuj.
-${chatIntent === "conversational_dialogue" ? "3. KONVERZAČNÍ KONZULTANT: Přímo zodpovídej dotazy uživatele, vysvětluj volbu značek, srovnávej modely a řeš technická specifika bez generování šablony 3 doporučení, pokud si o ni uživatel výslovně neřekl." : "3. GARANCE PŘESNĚ 3 MODELŮ: Při doporučování produktů VŽDY uveď PŘESNĚ 3 konkrétní modely (### 1., ### 2., ### 3.). Nikdy neukončuj výstup po 1 nebo 2 modelech. Pokud jsou požadavky specifické či úzké, doplň zbývající pozice nejbližšími alternativami s vysvětlením kompromisu."}
+${chatIntent === "conversational_dialogue" ? `3. KONVERZAČNÍ KONZULTANT: Přímo zodpovídej dotazy uživatele, vysvětluj volbu značek, srovnávej modely a řeš technická specifika bez generování šablony ${n} doporučení, pokud si o ni uživatel výslovně neřekl.` : `3. GARANCE PŘESNĚ ${n} MODELŮ: Při doporučování produktů VŽDY uveď PŘESNĚ ${n} konkrétní modely (${itemHeadings}). Nikdy neukončuj výstup po ${listCountsBelow(n, 'nebo')} modelech.${capCs} Pokud jsou požadavky specifické či úzké, doplň zbývající pozice nejbližšími alternativami s vysvětlením kompromisu.`}
 4. Formátuj odpověď přehledně v Markdownu s použitím nadpisů (###), tučného písma a odrážek či číslovaných seznamů.
 `.trim();
   }
@@ -1014,6 +1041,48 @@ ${message}`;
 /**
  * Deterministic conversational synthesizer for offline / zero-key mode
  */
+/**
+ * The offline domain answers above are written for 3 items. For a chosen count of 4 or 5 the
+ * heading and summary follow the count and the shared extra items are appended to the list.
+ * For 3 the Markdown is returned unchanged.
+ */
+function resizeDomainFallback(
+  markdown: string,
+  count: number,
+  domain: FallbackDomain,
+  isEn: boolean,
+  agent?: UniversalAgentDefinition | null
+): string {
+  if (count <= 3) return markdown;
+  const extras: UniversalRecommendationItem[] = getExtraFallbackRecommendations(domain, isEn, agent || {}).slice(0, count - 3);
+  const extraMarkdown = extras.map((m, i) => [
+    `### ${4 + i}. ${m.brand} ${m.model} (${isEn ? 'Match' : 'Shoda'}: ${m.matchScore}%)`,
+    `- **${isEn ? 'Why Recommended' : 'Proč doporučujeme'}:** ${m.reasoning}`,
+    `- **${isEn ? 'Key Pros' : 'Klíčové výhody'}:**`,
+    ...m.pros.map((p) => `  - ${p}`),
+    `- **${isEn ? 'Trade-offs & Cons' : 'Kompromisy a nevýhody'}:**`,
+    ...m.cons.map((c) => `  - ${c}`),
+  ].join('\n')).join('\n\n');
+
+  // Czech needs the genitive plural after 5 ("5 nejvhodnějších modelů").
+  const csFive: Array<[RegExp, string]> = [
+    [/3 nejvhodnější modely běžecké obuvi/, '5 nejvhodnějších modelů běžecké obuvi'],
+    [/3 nejlepší kávovary/, '5 nejlepších kávovarů'],
+    [/3 nejlépe hodnocené ergonomické židle/, '5 nejlépe hodnocených ergonomických židlí'],
+    [/3 nejvhodnější produkty/, '5 nejvhodnějších produktů'],
+  ];
+  let out = markdown;
+  if (!isEn && count === 5) for (const [re, to] of csFive) out = out.replace(re, to);
+  out = out
+    .replace(/\btop 3\b/gi, (m) => m.replace('3', String(count)))
+    .replace(/\b3 (nejvhodnější|nejlepší|nejlépe hodnocené)/g, `${count} $1`);
+
+  const listStart = out.search(/^## Top \d+ /m);
+  const listEnd = listStart >= 0 ? out.indexOf('\n\n## ', listStart + 1) : -1;
+  if (listEnd < 0) return `${out}\n\n${extraMarkdown}`;
+  return `${out.slice(0, listEnd)}\n\n${extraMarkdown}${out.slice(listEnd)}`;
+}
+
 function synthesizeConversationalFallback(params: {
   message: string;
   agent?: UniversalAgentDefinition | null;
@@ -1022,8 +1091,10 @@ function synthesizeConversationalFallback(params: {
   assessmentContext?: any | null;
   locale?: string;
   chatIntent?: ChatIntent;
+  recommendationCount?: number;
 }): string {
   const { message, agent, ragFacts, assessmentContext, locale = "cs", chatIntent: providedIntent } = params;
+  const count = normalizeRecommendationCount(params.recommendationCount);
   const chatIntent = providedIntent || classifyChatIntent(message);
   const isEn = locale === "en";
   const msgLower = message.toLowerCase().trim();
@@ -1097,9 +1168,9 @@ function synthesizeConversationalFallback(params: {
     return isEn ? `# Expert Purchasing Recommendation: ${agentName}
 
 ## Executive Summary & Selection Rationale
-${ragContextSentence}${assessmentContext.diagnosisSummary || 'Based on all parameters and rules in your completed wizard assessment, here are your top 3 tailored recommendations.'}
+${ragContextSentence}${assessmentContext.diagnosisSummary || `Based on all parameters and rules in your completed wizard assessment, here are your top ${recs.length} tailored recommendations.`}
 
-## Top 3 Recommended Models
+## Top ${recs.length} Recommended Models
 
 ${recsMarkdown}
 
@@ -1110,7 +1181,7 @@ Verify local retailer availability, sizing, and warranty options before making y
 ## Souhrnné hodnocení a strategie výběru
 ${ragContextSentence}${assessmentContext.diagnosisSummary || 'Na základě všech zadaných parametrů a pravidel v dokončeném průvodci nákupem vám předkládáme nejvhodnější modely.'}
 
-## Top 3 Doporučené Modely
+## Top ${recs.length} Doporučené Modely
 
 ${recsMarkdown}
 
@@ -1214,7 +1285,7 @@ Zeptejte se mě na další technické detaily, nebo mi napište, který směr je
     const agentName = agent?.name || (isEn ? 'bAIright Shopping Consultant' : 'bAIright Nákupní poradce');
 
     if (domain.isFootwear) {
-      return isEn ? `# Expert Purchasing Recommendation: ${agentName}
+      return resizeDomainFallback(isEn ? `# Expert Purchasing Recommendation: ${agentName}
 
 ## Executive Summary & Selection Rationale
 ${ragContextSentence}Based on your biomechanical profile, intended running surface, and cushioning requirements, we evaluated top road-cushioned and joint-friendly running shoes. The models below prioritize high-impact shock attenuation, anatomical stability, and wide toe box clearance.
@@ -1279,11 +1350,11 @@ ${ragContextSentence}Na základě vašeho biomechanického profilu, povrchu a n�
   - Konzervativnější design svršku
 
 ## Důležitá doporučení před nákupem
-Běžeckou obuv doporučujeme kupovat o 0,5 až 1 číslo větší než běžnou vycházkovou obuv.`;
+Běžeckou obuv doporučujeme kupovat o 0,5 až 1 číslo větší než běžnou vycházkovou obuv.`, count, 'shoes', isEn, agent);
     }
 
     if (domain.isCoffee) {
-      return isEn ? `# Expert Purchasing Recommendation: ${agentName}
+      return resizeDomainFallback(isEn ? `# Expert Purchasing Recommendation: ${agentName}
 
 ## Executive Summary & Selection Rationale
 ${ragContextSentence}Based on your coffee brewing preferences, daily maintenance expectations, and budget tier, here are the top 3 coffee machines evaluated for extraction quality and durability.
@@ -1348,11 +1419,11 @@ ${ragContextSentence}Na základě vámi zadaných preferencí pro přípravu ká
   - Vyšší pořizovací cena a pevná spařovací jednotka
 
 ## Důležitá doporučení před nákupem
-Doporučujeme používat zrnkovou kávu praženou před 2–8 týdny a filtrovanou vodu pro minimalizaci usazování vodního kamene.`;
+Doporučujeme používat zrnkovou kávu praženou před 2–8 týdny a filtrovanou vodu pro minimalizaci usazování vodního kamene.`, count, 'coffee', isEn, agent);
     }
 
     if (domain.isChair) {
-      return isEn ? `# Expert Purchasing Recommendation: ${agentName}
+      return resizeDomainFallback(isEn ? `# Expert Purchasing Recommendation: ${agentName}
 
 ## Executive Summary & Selection Rationale
 ${ragContextSentence}Based on your desk sitting duration, spine comfort requirements, and ergonomic adjustments, here are the top 3 ergonomic chairs.
@@ -1417,11 +1488,11 @@ ${ragContextSentence}Na základě délky vašeho sezení, podpory páteře a tě
   - Základnější rozsah posuvu hloubky sedáku
 
 ## Důležitá doporučení před nákupem
-Židli a stůl nastavte tak, aby úhel v loktech a kolenou svíral cca 90–100 stupňů a chodidla spočívala plnou plochou na zemi.`;
+Židli a stůl nastavte tak, aby úhel v loktech a kolenou svíral cca 90–100 stupňů a chodidla spočívala plnou plochou na zemi.`, count, 'chair', isEn, agent);
     }
 
     // Generic category recommendations
-    return isEn ? `# Expert Purchasing Recommendation: ${agentName}
+    return resizeDomainFallback(isEn ? `# Expert Purchasing Recommendation: ${agentName}
 
 ## Executive Summary & Selection Rationale
 ${ragContextSentence}Based on your specified criteria, budget preferences, and key priorities, here are your top 3 product options evaluated for performance and longevity.
@@ -1486,7 +1557,7 @@ ${ragContextSentence}Na základě vámi zadaných kritérií, rozpočtových mo�
   - Kratší předpokládaná životnost při maximálním vytížení
 
 ## Důležitá doporučení před nákupem
-Před nákupem si doporučujeme ověřit dostupnost u autorizovaných prodejců a přesné záruční podmínky.`;
+Před nákupem si doporučujeme ověřit dostupnost u autorizovaných prodejců a přesné záruční podmínky.`, count, 'generic', isEn, agent);
   }
   // 3. User asked for 10 parameters
   const isAsking10 = 

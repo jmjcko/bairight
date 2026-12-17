@@ -219,6 +219,15 @@ Pravidla pro výzkum:
 4. KVALITA: Každý parametr musí obsahovat reálné zdůvodnění (rationale) a reprezentativní hodnoty (suggestedValues).
 ```
 
+
+### Recommendation Count (3, 4 or 5) in the Target Agent Prompt
+
+The Luke meta-prompt above is unchanged. The target agent prompt built by `forgeAgentPrompt` (and the chat rules in `/api/agent/chat`) asks for **exactly N** products, where N is the count the user chose on the last step of the universal wizard (`answers.recommendationCount`):
+- Allowed values are 3, 4 and 5. Every server route validates the value with `normalizeRecommendationCount` (in `universal-agent-schema.ts`). Missing, out-of-range or free-text values become 3. The value is never put into the prompt as free text.
+- For N = 3 the prompt is byte-identical to the previous fixed-3 prompt.
+- For N = 4 or 5, the headings ("Top N"), the item template (#1…#N, each with its reason and trade-offs/cons) and the output requirement follow N. The prompt also tells the agent to return no more than N models (cs: "nejvýše N").
+- Results are shown exactly as returned. Nothing is cut off, no shortfall notice is shown and nothing is padded. The legacy shoe intake flow (`IntakeWizard` / `evaluate-form`) is not affected.
+
 ---
 
 ## 🔄 Maintenance & Continuous Improvement Protocol

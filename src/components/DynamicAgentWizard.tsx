@@ -8,7 +8,9 @@ import {
   WizardQuestion,
   forgeAgentPrompt,
   serializeAgentToMarkdown, 
-  resolveAgentIcon 
+  resolveAgentIcon,
+  normalizeRecommendationCount,
+  RECOMMENDATION_COUNT_OPTIONS,
 } from '@/lib/agent/universal-agent-schema';
 import { AgentStorageService } from '@/lib/agent/agent-storage-service';
 import { PromptInspectorModal } from './PromptInspectorModal';
@@ -152,6 +154,8 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
       ...(savedStateFromStorage?.answers || {}),
       ...(initialSavedAnswers || {}),
     };
+    // Number of recommended products (3, 4 or 5): missing or invalid saved values fall back to 3
+    base.recommendationCount = normalizeRecommendationCount(base.recommendationCount);
     for (const q of agent.questions) {
       if (q.options && q.options.length > 0) {
         const v = base[q.id];
@@ -344,6 +348,8 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
   }, [agent.questions]);
 
   const totalSteps = stepGroups.length + 1;
+  const isLastStep = currentStepIndex === totalSteps - 1;
+  const recommendationCount = normalizeRecommendationCount(answers.recommendationCount);
   const isBaselineStep = currentStepIndex === 0;
   const activeQuestions = !isBaselineStep ? (stepGroups[currentStepIndex - 1] || []) : [];
 
@@ -654,6 +660,7 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
         body: JSON.stringify({
           agent,
           answers,
+          recommendationCount,
           ragFacts: updatedFacts,
           providerId,
           apiKey,
@@ -813,6 +820,7 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
         body: JSON.stringify({
           agent,
           answers: activeAnswers,
+          recommendationCount: normalizeRecommendationCount(activeAnswers.recommendationCount),
           ragFacts: enrichedFacts,
           providerId,
           apiKey,
@@ -1490,6 +1498,51 @@ export const DynamicAgentWizard: React.FC<DynamicAgentWizardProps> = ({
               })
               )}
             </div>
+
+            {/* Last step: how many products should be recommended (3, 4 or 5) */}
+            {isLastStep && (
+              <div className="mt-8 space-y-3">
+                <fieldset
+                  className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40 shadow-xs"
+                  aria-describedby="recommendation-count-hint"
+                >
+                  <legend className="px-1 text-sm font-bold text-slate-900 dark:text-white">
+                    {t.recommendationCount.label}
+                  </legend>
+                  <p id="recommendation-count-hint" className="text-xs text-slate-500 dark:text-slate-400 mb-3">
+                    {t.recommendationCount.hint}
+                  </p>
+                  <div className="flex items-center gap-2.5">
+                    {RECOMMENDATION_COUNT_OPTIONS.map((count) => {
+                      const isSelected = recommendationCount === count;
+                      return (
+                        <label
+                          key={count}
+                          className={`min-w-[3rem] px-4 py-2.5 rounded-xl border text-sm font-bold text-center cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-[#0099cc]/50 ${
+                            isSelected
+                              ? 'bg-[#0099cc] border-[#0099cc] text-white shadow-xs'
+                              : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-[#0099cc]'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name={`recommendation-count-${agent.id}`}
+                            value={count}
+                            checked={isSelected}
+                            onChange={() => handleValueChange('recommendationCount', count)}
+                            className="sr-only"
+                          />
+                          <span>{count}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+                <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 px-1" aria-live="polite">
+                  {t.recommendationCount.summary.replace('{count}', String(recommendationCount))}
+                </p>
+              </div>
+            )}
 
             {/* Navigation Buttons with Prompt Inspector trigger */}
             <div className="pt-6 pb-12 sm:pb-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 mt-8">

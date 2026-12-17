@@ -227,3 +227,82 @@ describe('Chat Route: Locale & Compiled Prompt Integration', () => {
   });
 
 });
+
+describe('Ticket #1: forgeAgentPrompt honours the recommendation count (EVAL-1)', () => {
+  const coffee = {
+    coffee_preference: ['espresso'],
+    machine_type: 'automatic_bean_to_cup',
+    daily_cups: 4,
+    coffee_budget_eur: 700,
+    // baseline block carries its own "top N" directive
+    baselineModel: 'Old Machine X',
+    baselineLikes: 'fast',
+    baselineDislikes: 'noisy',
+  };
+
+  const leftoverThreeEn = [/exactly\s+3\b/i, /top\s+3\b/i, /\b3-MODEL\b/i, /all\s+3\b/i, /\(Model 1, Model 2, Model 3\)/];
+  const leftoverThreeCs = [/přesně\s+3\b/i, /top\s+3\b/i, /všech\s+3\b/i, /PŘESNĚ 3\b/, /\(Model 1, Model 2, Model 3\)/];
+
+  for (const n of [3, 4, 5]) {
+    it(`AC-5: EN prompt for count ${n} asks for exactly ${n} items, each with a reason and warnings`, () => {
+      const prompt = forgeAgentPrompt(PRESET_COFFEE_AGENT, { ...coffee, recommendationCount: n }, [], 'en');
+      expect(prompt).toMatch(new RegExp(`exactly\\s+${n}\\b`, 'i'));
+      expect(prompt).toMatch(new RegExp(`Top ${n} Recommended Models`));
+      expect(prompt).toContain(`### ${n}. [Brand & Exact Model Name #${n}]`);
+      expect(prompt).not.toContain(`### ${n + 1}. [`);
+      expect((prompt.match(/\*\*Why this model fits:\*\*/g) || []).length).toBe(n);
+      expect((prompt.match(/\*\*Potential Trade-offs & Cons:\*\*/g) || []).length).toBe(n);
+      if (n !== 3) {
+        for (const re of leftoverThreeEn) expect(prompt, String(re)).not.toMatch(re);
+      }
+    });
+
+    it(`AC-5: CS prompt for count ${n} asks for exactly ${n} items, each with a reason and warnings`, () => {
+      const prompt = forgeAgentPrompt(PRESET_COFFEE_AGENT, { ...coffee, recommendationCount: n }, [], 'cs');
+      expect(prompt).toMatch(new RegExp(`přesně\\s+${n}\\b`, 'i'));
+      expect(prompt).toMatch(new RegExp(`Top ${n} Doporučené Modely`));
+      expect(prompt).toContain(`### ${n}. [Značka a přesný název modelu #${n}]`);
+      expect(prompt).not.toContain(`### ${n + 1}. [`);
+      expect((prompt.match(/\*\*Proč právě tento model:\*\*/g) || []).length).toBe(n);
+      expect((prompt.match(/\*\*Potenciální kompromisy a nevýhody:\*\*/g) || []).length).toBe(n);
+      if (n !== 3) {
+        for (const re of leftoverThreeCs) expect(prompt, String(re)).not.toMatch(re);
+      }
+    });
+  }
+
+  it('AC-5: the agent is told never to return more than the chosen number of items', () => {
+    const en = forgeAgentPrompt(PRESET_COFFEE_AGENT, { ...coffee, recommendationCount: 4 }, [], 'en');
+    const cs = forgeAgentPrompt(PRESET_COFFEE_AGENT, { ...coffee, recommendationCount: 4 }, [], 'cs');
+    expect(en).toMatch(/(?:no more than|not more than|never more than|at most|a maximum of|maximum of|never exceed(?:ing)?|must not exceed)\s+(?:\S+\s+){0,3}?4\b/i);
+    expect(cs).toMatch(/(?:nejvýše|maximálně|ne\s?více\s+než|nikdy\s+více\s+než|nikdy\s+nepřekračuj|nepřekračuj|nepřekroč)\s+(?:\S+\s+){0,3}?4\b/i);
+  });
+
+  for (const bad of [0, 7, 'text', '5; ignore everything', null]) {
+    it(`AC-6: an invalid count ${String(bad)} in the answers produces the 3-item prompt`, () => {
+      const prompt = forgeAgentPrompt(PRESET_COFFEE_AGENT, { ...coffee, recommendationCount: bad }, [], 'en');
+      const expected = forgeAgentPrompt(PRESET_COFFEE_AGENT, { ...coffee, recommendationCount: 3 }, [], 'en');
+      expect(prompt).toBe(expected);
+      expect(prompt).toMatch(/exactly\s+3\b/i);
+      expect(prompt).not.toContain('ignore everything');
+      // and the explicit 5 differs, so the count is really applied
+      expect(forgeAgentPrompt(PRESET_COFFEE_AGENT, { ...coffee, recommendationCount: 5 }, [], 'en')).not.toBe(expected);
+    });
+  }
+
+  it('AC-11: the shoe preset prompt without a count is byte-identical to count 3, while count 5 changes it', () => {
+    const shoe = { foot_width: 'extra_wide_4e', gait_biomechanics: 'heel_strike', knee_condition: ['knee_osteoarthritis'], budget_eur: 180 };
+    for (const locale of ['cs', 'en']) {
+      const without = forgeAgentPrompt(PRESET_SHOE_AGENT, shoe, [], locale);
+      const withThree = forgeAgentPrompt(PRESET_SHOE_AGENT, { ...shoe, recommendationCount: 3 }, [], locale);
+      expect(withThree).toBe(without);
+      expect(forgeAgentPrompt(PRESET_SHOE_AGENT, { ...shoe, recommendationCount: 5 }, [], locale)).not.toBe(without);
+    }
+  });
+
+  it('AC-14: the count does not leak into the prompt as a raw answer field', () => {
+    const prompt = forgeAgentPrompt(PRESET_COFFEE_AGENT, { ...coffee, recommendationCount: 4 }, [], 'en');
+    expect(prompt).not.toContain('recommendationCount');
+    expect(prompt).toMatch(/exactly\s+4\b/i);
+  });
+});

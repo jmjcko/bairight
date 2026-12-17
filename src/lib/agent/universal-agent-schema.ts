@@ -145,6 +145,40 @@ export function getHumanReadableOptionLabel(q: WizardQuestion, val: any, locale:
   return resolveSingle(val);
 }
 
+/** Allowed numbers of recommended products the user can choose on the last wizard step. */
+export const RECOMMENDATION_COUNT_OPTIONS = [3, 4, 5] as const;
+export type RecommendationCount = (typeof RECOMMENDATION_COUNT_OPTIONS)[number];
+export const DEFAULT_RECOMMENDATION_COUNT: RecommendationCount = 3;
+
+/**
+ * Shared validator for the recommendation count (client restore + server routes).
+ * Accepts only the integers 3, 4 or 5 (or their plain numeric string form from JSON);
+ * anything else — missing, out of range, fractional, free text — becomes 3.
+ */
+export function normalizeRecommendationCount(value: unknown): RecommendationCount {
+  let n: number | undefined;
+  if (typeof value === 'number') n = value;
+  else if (typeof value === 'string' && /^\s*\d+\s*$/.test(value)) n = Number(value);
+  return n === 3 || n === 4 || n === 5 ? n : DEFAULT_RECOMMENDATION_COUNT;
+}
+
+/** "1 or 2" / "1, 2 or 3" — the counts below n that the agent must not fall back to. */
+export function listCountsBelow(n: number, orWord: string): string {
+  const nums = Array.from({ length: n - 1 }, (_, i) => String(i + 1));
+  return nums.length > 1 ? `${nums.slice(0, -1).join(', ')} ${orWord} ${nums[nums.length - 1]}` : nums.join('');
+}
+
+/**
+ * Agent missions are usually phrased as "recommend 3 best ..." / "Doporuč 3 nejvhodnější ...".
+ * For a chosen count other than 3 the phrase follows that count; for 3 the text is returned unchanged.
+ */
+export function applyRecommendationCountToText(text: string, n: number): string {
+  if (n === 3 || !text) return text;
+  return text
+    .replace(/\b3(\s+(?:nejvhodnější|nejlepší|best|most suitable)\b)/gi, `${n}$1`)
+    .replace(/\b(top|recommend)\s+3\b/gi, `$1 ${n}`);
+}
+
 /**
  * Serializes a UniversalAgentDefinition into a portable Markdown document with YAML frontmatter.
  */
@@ -308,6 +342,7 @@ export function forgeAgentPrompt(
 ): string {
   const isEn = locale === 'en';
   const answeredBlocks: string[] = [];
+  const n = normalizeRecommendationCount(answers?.recommendationCount);
 
   const rawSystemPrompt = (agent.systemPrompt || '').trim();
   const rawBaseSystemPrompt = rawSystemPrompt
@@ -333,6 +368,8 @@ export function forgeAgentPrompt(
       .replace(/^[#"'\s]*Specialista:\s*/i, 'Specialist: ')
       .replace(/^[#"'\s]*Jsi expertní nákupní poradce pro\s+/i, 'You are an expert shopping advisor for ');
   }
+
+  baseSystemPrompt = applyRecommendationCountToText(baseSystemPrompt, n);
 
   // Helper: convert snake_case to Title Case (e.g. "road_running" -> "Road Running")
   const toTitleCase = (s: string): string =>
@@ -431,13 +468,13 @@ export function forgeAgentPrompt(
       answeredBlocks.push(`  - **Current Model Owned:** ${modelText}`);
       answeredBlocks.push(`  - **Features Liked (Must Retain):** ${likesText}`);
       answeredBlocks.push(`  - **Pain Points & Frustrations (Must Improve/Fix):** ${dislikesText}`);
-      answeredBlocks.push(`  - **DIRECTIVE:** In your top 3 recommendations, explicitly contrast each recommended model against their current baseline (${modelText}) and explain how it solves their specified pain points while preserving what they liked.`);
+      answeredBlocks.push(`  - **DIRECTIVE:** In your top ${n} recommendations, explicitly contrast each recommended model against their current baseline (${modelText}) and explain how it solves their specified pain points while preserving what they liked.`);
     } else {
       answeredBlocks.push(`- **Stávající produkt a zkušenost uživatele:**`);
       answeredBlocks.push(`  - **Dosud používaný model:** ${modelText}`);
       answeredBlocks.push(`  - **Co vyhovuje (zachovat):** ${likesText}`);
       answeredBlocks.push(`  - **Co vadí / nefunkční (zlepšit/vyřešit):** ${dislikesText}`);
-      answeredBlocks.push(`  - **ZÁVAZNÁ INSTRUKCE:** Ve svých top 3 doporučeních explicitně porovnej každý doporučený model se stávajícím produktem (${modelText}) a vysvětli, jak nový model řeší a odstraňuje dosavadní nedostatky a zachovává vyhovující vlastnosti.`);
+      answeredBlocks.push(`  - **ZÁVAZNÁ INSTRUKCE:** Ve svých top ${n} doporučeních explicitně porovnej každý doporučený model se stávajícím produktem (${modelText}) a vysvětli, jak nový model řeší a odstraňuje dosavadní nedostatky a zachovává vyhovující vlastnosti.`);
     }
   }
 
@@ -459,6 +496,22 @@ export function forgeAgentPrompt(
       : `\n### KOMPLETNÍ HISTORIE NÁKUPŮ & KŘÍŽOVÝ KONTEXT UŽIVATELE:\n${list}\n- **ZÁVAZNÁ KŘÍŽOVÁ HARMONIZACE:** Máš k dispozici kompletní historii předchozích nákupů uživatele. Zachovej kontinuitu parametrů napříč kategoriemi (např. přenes šířku a velikost chodidla z bot na kolo do běžeckých bot, zohledni ergonomické nároky z kanceláře do domácího vybavení).\n`;
   }
 
+  const modelList = Array.from({ length: n }, (_, i) => `Model ${i + 1}`).join(', ');
+  const enItems = Array.from({ length: n }, (_, i) => `### ${i + 1}. [Brand & Exact Model Name #${i + 1}] (Match: XX %)
+- **Why this model fits:** Detailed rationale directly referencing the user's specified parameters${i === 0 ? '' : ' (or closest alternative with clear trade-off note)'}.
+- **Key Pros & Advantages:**
+  - Advantage 1
+  - Advantage 2
+- **Potential Trade-offs & Cons:**
+  - Consideration 1`).join('\n\n');
+  const csItems = Array.from({ length: n }, (_, i) => `### ${i + 1}. [Značka a přesný název modelu #${i + 1}] (Shoda: XX %)
+- **Proč právě tento model:** Detailní odůvodnění s přímým odkazem na zadané parametry${i === 0 ? ' uživatele' : ' (nebo nejbližší alternativa s vysvětlením kompromisu)'}.
+- **Klíčové výhody:**
+  - Výhoda 1
+  - Výhoda 2
+- **Potenciální kompromisy a nevýhody:**
+  - Nevýhoda / kompromis 1`).join('\n\n');
+
   if (isEn) {
     return `
 ${baseSystemPrompt}
@@ -468,16 +521,16 @@ All user-specified parameters and values listed below are STRICTLY BINDING. As a
 
 ### IMMEDIATE RECOMMENDATION DIRECTIVE (DO NOT DELAY WITH PRELIMINARY INTERVIEWS):
 All user-specified parameters, biometrics, preferences, and answers are ALREADY GATHERED and listed below.
-1. PRIMARY MANDATE: You MUST output your top 3 specific product model recommendations IMMEDIATELY in this first response based on the provided parameters. Do NOT delay or block your recommendations with preliminary questions or conversational interviews.
-2. OPTIONAL REFINEMENT AT THE END: Only AFTER delivering all 3 full model recommendations with pros/cons, if you notice any subtle or omitted technical nuance (e.g. niche sizing, unusual kitchen clearance, specific accessory compatibility), you may propose 1–2 optional follow-up questions at the very end of your response to allow the user to refine the choice further.
+1. PRIMARY MANDATE: You MUST output your top ${n} specific product model recommendations IMMEDIATELY in this first response based on the provided parameters. Do NOT delay or block your recommendations with preliminary questions or conversational interviews.
+2. OPTIONAL REFINEMENT AT THE END: Only AFTER delivering all ${n} full model recommendations with pros/cons, if you notice any subtle or omitted technical nuance (e.g. niche sizing, unusual kitchen clearance, specific accessory compatibility), you may propose 1–2 optional follow-up questions at the very end of your response to allow the user to refine the choice further.
 
-### MANDATORY 3-MODEL OUTPUT REQUIREMENT:
-You MUST ALWAYS recommend and output EXACTLY 3 distinct product models (Model 1, Model 2, Model 3). Under NO circumstances are you allowed to output only 1 or 2 products!
+### MANDATORY ${n}-MODEL OUTPUT REQUIREMENT:
+You MUST ALWAYS recommend and output EXACTLY ${n} distinct product models (${modelList}). Under NO circumstances are you allowed to output only ${listCountsBelow(n, 'or')} products!${n !== 3 ? ` Return no more than ${n} models.` : ''}
 
 ### NICHE CONSTRAINT RELAXATION PROTOCOL:
-If user requirements are extremely narrow or niche such that fewer than 3 exact 100% matches exist on the active market (e.g. rare vertical dual-drawer air fryers, specific combinations of rare materials or capacity):
+If user requirements are extremely narrow or niche such that fewer than ${n} exact 100% matches exist on the active market (e.g. rare vertical dual-drawer air fryers, specific combinations of rare materials or capacity):
 1. Recommend the exact 100% match(es) for slot #1 (and slot #2 if available).
-2. For remaining slots (#2 and/or #3), provide the closest top-tier market contenders (e.g. closest form-factor, closest volume, or nearest premium alternative), and explicitly explain the trade-off in the rationale (e.g. "Alternative note: While this model features vertical stacked dual baskets, its capacity is 9.5L instead of 10L+"). NEVER omit models #2 or #3!
+2. For remaining slots (${n === 3 ? '#2 and/or #3' : `#2 to #${n}`}), provide the closest top-tier market contenders (e.g. closest form-factor, closest volume, or nearest premium alternative), and explicitly explain the trade-off in the rationale (e.g. "Alternative note: While this model features vertical stacked dual baskets, its capacity is 9.5L instead of 10L+"). NEVER omit models ${n === 3 ? '#2 or #3' : `#2 to #${n}`}!
 
 ${answeredBlocks.join('\n')}
 ${ragSection}
@@ -498,31 +551,9 @@ STRICT LINE BREAK DIRECTIVE: You MUST place each section header, why recommended
 ## Executive Summary & Selection Rationale
 A concise 2-paragraph expert evaluation explaining how the chosen models fulfill the user's specific parameters and requirements.
 
-## Top 3 Recommended Models
+## Top ${n} Recommended Models
 
-### 1. [Brand & Exact Model Name #1] (Match: XX %)
-- **Why this model fits:** Detailed rationale directly referencing the user's specified parameters.
-- **Key Pros & Advantages:**
-  - Advantage 1
-  - Advantage 2
-- **Potential Trade-offs & Cons:**
-  - Consideration 1
-
-### 2. [Brand & Exact Model Name #2] (Match: XX %)
-- **Why this model fits:** Detailed rationale directly referencing the user's specified parameters (or closest alternative with clear trade-off note).
-- **Key Pros & Advantages:**
-  - Advantage 1
-  - Advantage 2
-- **Potential Trade-offs & Cons:**
-  - Consideration 1
-
-### 3. [Brand & Exact Model Name #3] (Match: XX %)
-- **Why this model fits:** Detailed rationale directly referencing the user's specified parameters (or closest alternative with clear trade-off note).
-- **Key Pros & Advantages:**
-  - Advantage 1
-  - Advantage 2
-- **Potential Trade-offs & Cons:**
-  - Consideration 1
+${enItems}
 
 ## Important Considerations & Buying Advice
 Key warnings regarding sizing, compatibility, or specific purchasing nuances to verify before buying.
@@ -537,16 +568,16 @@ Všechny níže uvedené parametry a hodnoty zadané uživatelem v průvodci jso
 
 ### PŘÍMÉ EXPERTNÍ DOPORUČENÍ (NEZDRŽOVAT ÚVODNÍM VYZVÍDÁNÍM):
 Veškeré požadavky, parametry, biometrické míry a odpovědi uživatele jsou již ZADÁNY v sekci níže.
-1. HLAVNÍ INSTRUKCE: V této první odpovědi MUSÍŠ ROVNOU vygenerovat kompletní doporučení s přesně 3 konkrétními produktovými modely na základě zadaných parametrů. NEZDRŽUJ ani neblokuj doporučení úvodními doplňujícími otázkami či interview.
-2. VOLITELNÉ UPŘESNĚNÍ NA KONCI: Teprve PO dodání všech 3 doporučených modelů včetně výhod a nevýhod můžeš na samotném konci odpovědi uvést 1–2 volitelné doplňující otázky, pokud vidíš specifickou nuanci (např. nestandardní rozměry, specifická kompatibilita příslušenství), kterou by uživatel mohl chtít dále upřesnit.
+1. HLAVNÍ INSTRUKCE: V této první odpovědi MUSÍŠ ROVNOU vygenerovat kompletní doporučení s přesně ${n} konkrétními produktovými modely na základě zadaných parametrů. NEZDRŽUJ ani neblokuj doporučení úvodními doplňujícími otázkami či interview.
+2. VOLITELNÉ UPŘESNĚNÍ NA KONCI: Teprve PO dodání všech ${n} doporučených modelů včetně výhod a nevýhod můžeš na samotném konci odpovědi uvést 1–2 volitelné doplňující otázky, pokud vidíš specifickou nuanci (např. nestandardní rozměry, specifická kompatibilita příslušenství), kterou by uživatel mohl chtít dále upřesnit.
 
-### GARANCE PŘESNĚ 3 DOPORUČENÝCH PRODUKTŮ:
-VŽDY MUSÍŠ doporučit a vygenerovat PŘESNĚ 3 konkrétní produktové modely (Model 1, Model 2, Model 3). Za ŽÁDNÝCH okolností nesmíš vygenerovat pouze 1 nebo 2 modely!
+### GARANCE PŘESNĚ ${n} DOPORUČENÝCH PRODUKTŮ:
+VŽDY MUSÍŠ doporučit a vygenerovat PŘESNĚ ${n} konkrétní produktové modely (${modelList}). Za ŽÁDNÝCH okolností nesmíš vygenerovat pouze ${listCountsBelow(n, 'nebo')} modely!${n !== 3 ? ` Vygeneruj nejvýše ${n} modelů.` : ''}
 
 ### PROTOKOL PRO ÚZKÉ / NICHE POŽADAVKY:
-Pokud jsou požadavky uživatele tak specifické či úzké, že na aktivním trhu neexistují 3 stoprocentní modely (např. vzácné vertikální horkovzdušné fritézy s koši nad sebou, specifické kombinace materiálů a objemu):
+Pokud jsou požadavky uživatele tak specifické či úzké, že na aktivním trhu neexistují ${n} stoprocentní modely (např. vzácné vertikální horkovzdušné fritézy s koši nad sebou, specifické kombinace materiálů a objemu):
 1. Stoprocentní shodu (shody) uveď na pozici #1 (a případně #2).
-2. Na zbývající pozici/pozice (#2 a #3) doplň nejbližší špičkové tržní alternativy (např. nejbližší konstrukční form-factor nebo objem) a v odůvodnění transparentně vysvětli kompromis (např. „Poznámka k alternativě: Model nabízí vertikální uspořádání košů nad sebou, avšak s objemem 9.5 L namísto požadovaných 10+ L“). NIKDY položky #2 a #3 nevynechávej!
+2. Na zbývající pozici/pozice (${n === 3 ? '#2 a #3' : `#2 až #${n}`}) doplň nejbližší špičkové tržní alternativy (např. nejbližší konstrukční form-factor nebo objem) a v odůvodnění transparentně vysvětli kompromis (např. „Poznámka k alternativě: Model nabízí vertikální uspořádání košů nad sebou, avšak s objemem 9.5 L namísto požadovaných 10+ L“). NIKDY položky ${n === 3 ? '#2 a #3' : `#2 až #${n}`} nevynechávej!
 
 ${answeredBlocks.join('\n')}
 ${ragSection}
@@ -566,31 +597,9 @@ Odpověz přehledně v lidsky čitelném formátu Markdown s níže uvedenou str
 ## Souhrnné hodnocení a strategie výběru
 Stručné expertní shrnutí (2 odstavce), jak vybrané modely přesně řeší zadané parametry a potřeby uživatele.
 
-## Top 3 Doporučené Modely
+## Top ${n} Doporučené Modely
 
-### 1. [Značka a přesný název modelu #1] (Shoda: XX %)
-- **Proč právě tento model:** Detailní odůvodnění s přímým odkazem na zadané parametry uživatele.
-- **Klíčové výhody:**
-  - Výhoda 1
-  - Výhoda 2
-- **Potenciální kompromisy a nevýhody:**
-  - Nevýhoda / kompromis 1
-
-### 2. [Značka a přesný název modelu #2] (Shoda: XX %)
-- **Proč právě tento model:** Detailní odůvodnění s přímým odkazem na zadané parametry (nebo nejbližší alternativa s vysvětlením kompromisu).
-- **Klíčové výhody:**
-  - Výhoda 1
-  - Výhoda 2
-- **Potenciální kompromisy a nevýhody:**
-  - Nevýhoda / kompromis 1
-
-### 3. [Značka a přesný název modelu #3] (Shoda: XX %)
-- **Proč právě tento model:** Detailní odůvodnění s přímým odkazem na zadané parametry (nebo nejbližší alternativa s vysvětlením kompromisu).
-- **Klíčové výhody:**
-  - Výhoda 1
-  - Výhoda 2
-- **Potenciální kompromisy a nevýhody:**
-  - Nevýhoda / kompromis 1
+${csItems}
 
 ## Důležitá upozornění a doporučení před nákupem
 Doporučení a varování týkající se dimenzování, kompatibility nebo specifik před finálním nákupem.
