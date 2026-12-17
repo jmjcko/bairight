@@ -24,7 +24,8 @@ import { FeedbackModal } from '@/components/FeedbackModal';
 import { ProductTourModal } from '@/components/ProductTourModal';
 import { 
   UniversalAgentDefinition,
-  forgeAgentPrompt
+  forgeAgentPrompt,
+  normalizeRecommendationCount
 } from '@/lib/agent/universal-agent-schema';
 import { AgentStorageService } from '@/lib/agent/agent-storage-service';
 import { ChatStorageService } from '@/lib/agent/chat-storage-service';
@@ -208,6 +209,20 @@ const getAgentQuickPrompts = (agent: UniversalAgentDefinition | null, isEn: bool
     ])
   ];
 };
+
+/** Number of recommended products chosen on the last wizard step (stored with the wizard answers; defaults to 3). */
+function readStoredRecommendationCount(agent?: UniversalAgentDefinition | null): number {
+  if (!agent) return normalizeRecommendationCount(undefined);
+  let raw: unknown = agent.targetValues?.recommendationCount;
+  if (typeof window !== 'undefined') {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('bairight_agent_wizard_states') || '{}');
+      const stored = parsed?.[agent.id]?.answers?.recommendationCount;
+      if (stored !== undefined) raw = stored;
+    } catch {}
+  }
+  return normalizeRecommendationCount(raw);
+}
 
 export default function Home() {
   const { t, locale } = useI18n();
@@ -641,9 +656,10 @@ export default function Home() {
     });
 
     // Send direct instruction to chat
+    const count = readStoredRecommendationCount(selectedAgent);
     const chatMsg = isEn
-      ? `I updated my parameters with constraint: "${name}: ${value}". Please recalibrate and suggest 3 models adhering strictly to this requirement.`
-      : `Aktualizoval jsem své zadání o parametr: "${name}: ${value}". Prosím přehodnoť svá doporučení a nabídni 3 modely, které tento požadavek striktně splňují.`;
+      ? `I updated my parameters with constraint: "${name}: ${value}". Please recalibrate and suggest ${count} models adhering strictly to this requirement.`
+      : `Aktualizoval jsem své zadání o parametr: "${name}: ${value}". Prosím přehodnoť svá doporučení a nabídni ${count === 5 ? '5 modelů' : `${count} modely`}, které tento požadavek striktně splňují.`;
     handleSendMessage(chatMsg);
   };
 
@@ -710,7 +726,7 @@ export default function Home() {
                   matchScore: typeof r.matchScore === 'number' ? `${r.matchScore}%` : r.matchScore,
                 };
               });
-            if (valid.length > 0) return valid.slice(0, 3);
+            if (valid.length > 0) return valid;
           }
         }
       } catch {}
@@ -729,11 +745,17 @@ export default function Home() {
             matchScore: typeof m.matchScore === 'number' ? `${m.matchScore}%` : m.matchScore,
           };
         });
-      if (valid.length > 0) return valid.slice(0, 3);
+      if (valid.length > 0) return valid;
     }
 
     return [];
   }, [selectedAgent?.id, messages, assessments]);
+
+  // Chosen list size for result labels and chat requests (3, 4 or 5)
+  const activeRecommendationCount = useMemo(
+    () => readStoredRecommendationCount(selectedAgent),
+    [selectedAgent, messages, sidebarAnswers]
+  );
 
     const handleSendMessage = async (textToSend?: string, isFreshStart?: boolean) => {
     const message = textToSend || inputValue.trim();
@@ -784,6 +806,7 @@ export default function Home() {
           providerId: activeProviderId,
           apiKey: apiKeys[activeProviderId],
           locale,
+          recommendationCount: readStoredRecommendationCount(selectedAgent),
         }),
       });
 
@@ -848,13 +871,13 @@ export default function Home() {
                     </p>
                   </div>
 
-                  {/* Star Component: Dynamic Top 3 Recommendations Leaderboard (Žebříček) */}
+                  {/* Star Component: Dynamic Top N Recommendations Leaderboard (Žebříček) */}
                   <div className="p-3.5 rounded-xl bg-white border border-slate-200 border-t-2 border-t-[#0099cc] shadow-xs space-y-3">
                     <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                       <div className="flex items-center gap-1.5">
                         <span className="w-1.5 h-1.5 rounded-full bg-[#0099cc]" />
                         <span className="text-[10px] font-mono uppercase tracking-wider text-[#263238] font-bold">
-                          {isEn ? 'Top 3 Recommendations' : 'Aktuální žebříček top 3'}
+                          {t.recommendationCount.leaderboardTitle.replace('{count}', String(activeRecommendationCount))}
                         </span>
                       </div>
                       <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-md bg-[#e1f5fe] border border-[#b3e5fc] text-[#01579b] font-bold uppercase tracking-wider">
@@ -1310,9 +1333,8 @@ export default function Home() {
                     if (typeof window !== 'undefined') {
                       localStorage.setItem(chatInitKey, 'true');
                     }
-                    const userFacingPrompt = locale === 'en'
-                      ? 'Please recommend your top 3 specific product choices based on my parameters from the wizard.'
-                      : 'Doporuč mi prosím své 3 konkrétní doporučené produkty na základě zadaných parametrů z průvodce.';
+                    const userFacingPrompt = t.recommendationCount.initialChatRequest
+                      .replace('{count}', String(readStoredRecommendationCount(selectedAgent)));
                     handleSendMessage(userFacingPrompt, true);
                   }
                 }
@@ -1418,7 +1440,7 @@ export default function Home() {
               onClick={() => setIsMobileSidebarOpen(true)}
               className="px-2.5 py-1 rounded-lg bg-[#e1f5fe] border border-[#b3e5fc] text-[#01579b] text-[11px] font-mono font-bold flex items-center gap-1.5 cursor-pointer shadow-xs shrink-0"
             >
-              <span>{isEn ? "Parameters & Top 3" : "Parametry & Top 3"}</span>
+              <span>{t.recommendationCount.mobileToggle.replace('{count}', String(activeRecommendationCount))}</span>
               <span className="text-[9px]">▾</span>
             </button>
           </div>
@@ -1624,9 +1646,7 @@ export default function Home() {
                           ) : isPromptDump(msg.content) ? (
                             <div className="flex flex-col gap-1 text-white">
                               <span className="font-semibold text-sm">
-                                {isEn 
-                                  ? 'Please recommend your top 3 specific product choices based on my parameters from the wizard.' 
-                                  : 'Doporuč mi prosím 3 nejlepší produkty na základě mých parametrů z průvodce.'}
+                                {t.recommendationCount.initialChatRequest.replace('{count}', String(activeRecommendationCount))}
                               </span>
                               <span className="text-[11px] font-mono text-teal-100">
                                 {isEn ? 'All parameters and criteria have been loaded into agent context' : 'Všechny parametry a kritéria byla úspěšně načtena do kontextu agenta'}

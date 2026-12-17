@@ -280,6 +280,16 @@ export interface Translations {
     resetProgressConfirm: string;
   };
 
+  /** Ticket #1 — how many products are recommended (3, 4 or 5). `{count}` is replaced at runtime. */
+  recommendationCount: {
+    label: string;
+    hint: string;
+    summary: string;
+    leaderboardTitle: string;
+    mobileToggle: string;
+    initialChatRequest: string;
+  };
+
   missionSelector: {
     selectFromMyAgents: string;
     readyForTuning: string;
@@ -747,6 +757,14 @@ export const translations: Record<SupportedLocale, Translations> = {
       writeCustomOption: 'Napsat vlastní možnost (jiný specifický požadavek)...',
       resetProgressConfirm: 'Opravdu si přejete opustit průvodce a zrušit rozpracované zadání?',
     },
+    recommendationCount: {
+      label: 'Počet doporučených produktů',
+      hint: 'Kolik konkrétních produktů vám agent na konci doporučí.',
+      summary: 'Počet doporučených produktů: {count}',
+      leaderboardTitle: 'Aktuální žebříček top {count}',
+      mobileToggle: 'Parametry & Top {count}',
+      initialChatRequest: 'Na základě zadaných parametrů z průvodce mi prosím doporuč konkrétní produkty (počet: {count}).',
+    },
 
     missionSelector: {
       selectFromMyAgents: 'Vybrat z mých vytvořených agentů',
@@ -1212,6 +1230,14 @@ export const translations: Record<SupportedLocale, Translations> = {
       customChoicePlaceholder: 'Write your custom answer or specific clarification...',
       writeCustomOption: 'Write a custom option (different specific requirement)...',
       resetProgressConfirm: 'Are you sure you want to exit the wizard and discard your current progress?',
+    },
+    recommendationCount: {
+      label: 'Number of recommended products',
+      hint: 'How many specific products the agent will recommend at the end.',
+      summary: 'Number of recommended products: {count}',
+      leaderboardTitle: 'Top {count} Recommendations',
+      mobileToggle: 'Parameters & Top {count}',
+      initialChatRequest: 'Please recommend your top {count} specific product choices based on my parameters from the wizard.',
     },
 
     missionSelector: {

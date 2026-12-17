@@ -3,12 +3,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { 
   UniversalAgentDefinition, 
   UniversalEvaluationResult, 
-  forgeAgentPrompt 
+  forgeAgentPrompt,
+  normalizeRecommendationCount,
 } from '@/lib/agent/universal-agent-schema';
+import { getExtraFallbackRecommendations } from '@/lib/agent/fallback-recommendations';
 
 export async function POST(req: NextRequest) {
   try {
-    const { agent, answers, ragFacts, providerId, apiKey, locale = 'en' } = await req.json();
+    const { agent, answers, ragFacts, providerId, apiKey, locale = 'en', recommendationCount } = await req.json();
 
     if (!agent || !agent.id || !agent.questions) {
       return NextResponse.json(
@@ -18,7 +20,9 @@ export async function POST(req: NextRequest) {
     }
 
     const isEn = locale === 'en';
-    const constructedPrompt = forgeAgentPrompt(agent, answers || {}, ragFacts, locale);
+    // Validated server-side: only 3, 4 or 5 is ever used; anything else (or nothing) becomes 3.
+    const count = normalizeRecommendationCount(recommendationCount ?? answers?.recommendationCount);
+    const constructedPrompt = forgeAgentPrompt(agent, { ...(answers || {}), recommendationCount: count }, ragFacts, locale);
 
     // Resolve API key
     const effectiveKey = apiKey || (
@@ -57,7 +61,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (!result) {
-      result = synthesizeFallbackEvaluation(agent, answers, constructedPrompt, locale);
+      result = synthesizeFallbackEvaluation(agent, answers || {}, constructedPrompt, locale, count);
     }
 
     return NextResponse.json(result);
@@ -125,7 +129,8 @@ function synthesizeFallbackEvaluation(
   agent: UniversalAgentDefinition,
   answers: Record<string, any>,
   promptSent: string,
-  locale: string = 'cs'
+  locale: string = 'cs',
+  count: number = 3
 ): UniversalEvaluationResult {
   const isEn = locale === 'en';
   const agentId = (agent.id || '').toLowerCase();
@@ -147,6 +152,8 @@ function synthesizeFallbackEvaluation(
     agentCat.includes('chair') || agentCat.includes('zidl') || agentCat.includes('ergo') || agentCat.includes('sezeni') ||
     agentName.includes('chair') || agentName.includes('židle') || agentName.includes('sezení');
 
+  // The count is UI metadata, not an answered parameter.
+  const answeredCount = Object.keys(answers).filter((k) => k !== 'recommendationCount').length;
   let recommendations = [];
 
   if (isShoes) {
@@ -330,7 +337,7 @@ function synthesizeFallbackEvaluation(
         brand: 'Leading Recommendation',
         model: `Top Verified Choice for ${agent.name}`,
         matchScore: 95,
-        reasoning: `Optimally fulfills your ${Object.keys(answers).length} specified criteria with proven long-term durability and expert rating.`,
+        reasoning: `Optimally fulfills your ${answeredCount} specified criteria with proven long-term durability and expert rating.`,
         pros: ['Verified market reliability & user ratings', 'Engineered strictly to your specified parameters'],
         cons: ['High market demand / local stock availability check advised'],
       },
@@ -358,7 +365,7 @@ function synthesizeFallbackEvaluation(
         brand: 'Doporučená volba',
         model: `Ověřený špičkový model pro ${agent.name}`,
         matchScore: 95,
-        reasoning: `Tento model nejlépe vyvažuje zadané parametry (${Object.keys(answers).length} specifikovaných vlastností) s důrazem na dlouhou životnost.`,
+        reasoning: `Tento model nejlépe vyvažuje zadané parametry (${answeredCount} specifikovaných vlastností) s důrazem na dlouhou životnost.`,
         pros: ['Ověřená tržní spolehlivost', 'Ergonomické a funkční provedení'],
         cons: ['Vyšší poptávka u distributorů'],
       },
@@ -389,9 +396,11 @@ function synthesizeFallbackEvaluation(
     category: agent.category,
     evaluatedAt: new Date().toISOString(),
     summaryAssessment: isEn 
-      ? `Based on your profile and ${Object.keys(answers).length} answered parameters, we evaluated current market models in the ${agent.category} category. Below are your top 3 tailored product recommendations.`
-      : `Na základě vašeho profilu a ${Object.keys(answers).length} zodpovězených otázek systém analyzoval aktuální nabídku v kategorii ${agent.category}. Níže jsou vybrány 3 nejvhodnější modely, které nejlépe naplňují vaše specifické požadavky.`,
-    recommendations,
+      ? `Based on your profile and ${answeredCount} answered parameters, we evaluated current market models in the ${agent.category} category. Below are your top ${count} tailored product recommendations.`
+      : `Na základě vašeho profilu a ${answeredCount} zodpovězených otázek systém analyzoval aktuální nabídku v kategorii ${agent.category}. ${count === 5 ? 'Níže je vybráno 5 nejvhodnějších modelů' : `Níže jsou vybrány ${count} nejvhodnější modely`}, které nejlépe naplňují vaše specifické požadavky.`,
+    recommendations: count > 3
+      ? [...recommendations, ...getExtraFallbackRecommendations(isShoes ? 'shoes' : isCoffee ? 'coffee' : isChair ? 'chair' : 'generic', isEn, agent)].slice(0, count)
+      : recommendations,
     contraindicationsOrCaveats: isEn ? [
       'Verify exact dimensional compatibility and return policies before making a final purchase.',
       'This recommendation is independent and does not contain affiliate bias or sponsored placements.',
