@@ -151,7 +151,7 @@ describe('Ticket #2: result views handle 1–10 recommendations', () => {
     localStorage.setItem('bairight_api_keys', JSON.stringify({ google_gemini: 'test-valid-key' }));
   });
 
-  it('AC-8: a saved count of 10 is used by the result views (leaderboard says top 10, never top 3)', async () => {
+  it('AC-15: a saved count of 10 is used by the result views (leaderboard says top 10, never top 3)', async () => {
     seedWizardResult(10, 10, {}, PRODUCTS_10);
     await openChatWithAgent();
 
@@ -164,7 +164,7 @@ describe('Ticket #2: result views handle 1–10 recommendations', () => {
     expect(screen.queryAllByText(/top\s*3\b/i)).toHaveLength(0);
   });
 
-  it('AC-8: a saved count of 1 is used by the result views (leaderboard says top 1, never top 3)', async () => {
+  it('AC-15: a saved count of 1 is used by the result views (leaderboard says top 1, never top 3)', async () => {
     seedWizardResult(1, 1);
     await openChatWithAgent();
 
@@ -175,7 +175,7 @@ describe('Ticket #2: result views handle 1–10 recommendations', () => {
 
   it('AC-10: a completed wizard saved with the old last index opens the results, the count step is not forced', async () => {
     // mockAgent has 1 question step, so the old "completed" index was 1 (= stepGroups.length)
-    seedWizardResult(3, 6, { isCompleted: true, currentStepIndex: 1 });
+    seedWizardResult(3, 4, { isCompleted: true, currentStepIndex: 1 });
     render(<Home />);
     const agentCard = (await screen.findAllByText('Count Test Advisor'))[0];
     fireEvent.click(agentCard);
@@ -186,5 +186,8 @@ describe('Ticket #2: result views handle 1–10 recommendations', () => {
     const countRadios = screen.queryAllByRole('radio').filter((r) => /^(?:10|[1-9])$/.test(r.getAttribute('value') || ''));
     expect(countRadios).toHaveLength(0);
     expect(screen.queryByRole('button', { name: /Vygenerovat doporučení agenta/i })).toBeNull();
+    // the original count 4 is kept in the saved state
+    const stored = JSON.parse(localStorage.getItem('bairight_agent_wizard_states') || '{}');
+    expect(stored[mockAgent.id]?.answers?.recommendationCount).toBe(4);
   });
 });

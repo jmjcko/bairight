@@ -830,7 +830,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
       expect(screen.queryByRole('button', { name: SUBMIT_RE })).toBeNull();
     });
 
-    it('AC-3: the count step shows the submit button, progress N + 2 of N + 2 and the values 1 to 10', () => {
+    it('AC-2: the count step shows the submit button, progress N + 2 of N + 2 and the values 1 to 10', () => {
       renderWizard();
       goToLastStep();
       expectOnCountStep();
@@ -839,7 +839,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
       expect(screen.getAllByText(/100\s?% dokončeno/).length).toBeGreaterThan(0);
     });
 
-    it('AC-3: the count step shows the submit button and N + 2 of N + 2 in English too', () => {
+    it('AC-2: the count step shows the submit button and N + 2 of N + 2 in English too', () => {
       renderWizard({}, 'en');
       goToLastStep('en');
       expect(screen.getAllByText(new RegExp(`Step ${TOTAL_STEPS} of ${TOTAL_STEPS}\\b`)).length).toBeGreaterThan(0);
@@ -848,7 +848,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
       setLocale('cs');
     });
 
-    it('AC-4: a non-default value chosen on the count step is kept after going back and forward, and can be changed', () => {
+    it('AC-5: a non-default value chosen on the count step is kept after going back and forward, and can be changed', () => {
       renderWizard();
       goToLastStep();
       fireEvent.click(getCountRadios()[7]);
@@ -868,7 +868,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
       expect(getCountRadios()[7]).not.toBeChecked();
     });
 
-    it('AC-5: the first time the count step is shown, 3 is preselected', () => {
+    it('AC-4: the first time the count step is shown, 3 is preselected', () => {
       renderWizard();
       goToLastStep();
       expectOnCountStep();
@@ -877,7 +877,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
       for (const n of ALL_COUNTS.filter((x) => x !== 3)) expect(radios[n]).not.toBeChecked();
     });
 
-    it('AC-6: no count selector and no count summary line under the baseline step or the last question step', () => {
+    it('AC-3: no count selector and no count summary line under the baseline step or the last question step', () => {
       renderWizard();
       expectNoCountUi();
       clickContinue('cs', QUESTION_STEPS);
@@ -887,7 +887,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
       expect(screen.getAllByText(new RegExp(`Krok ${QUESTION_STEPS + 1} z ${TOTAL_STEPS} • \\d+ % dokončeno`)).length).toBeGreaterThan(0);
     });
 
-    it('AC-6: the count step itself shows no summary line with the count', () => {
+    it('AC-3: the count step itself shows no summary line with the count', () => {
       renderWizard();
       goToLastStep();
       expectOnCountStep();
@@ -897,7 +897,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
       expect(text).not.toContain(translations.cs.recommendationCount.summary.replace('{count}', '8'));
     });
 
-    it('AC-6: the result-page and header texts that mention the count are unchanged', () => {
+    it('AC-3: the result-page and header texts that mention the count are unchanged', () => {
       expect(translations.cs.recommendationCount.leaderboardTitle).toBe('Aktuální žebříček top {count}');
       expect(translations.cs.recommendationCount.mobileToggle).toBe('Parametry & Top {count}');
       expect(translations.cs.recommendationCount.initialChatRequest).toBe(
@@ -911,7 +911,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
     });
 
     for (const saved of [1, 2, 6, 9, 10, 3, 4, 5]) {
-      it(`AC-9: a saved count ${saved} is restored on the count step when the wizard is reopened`, () => {
+      it(`AC-8: a saved count ${saved} is restored on the count step when the wizard is reopened`, () => {
         localStorage.setItem('bairight_agent_wizard_states', JSON.stringify({
           ergo_seating: {
             answers: { daily_hours: 9, chair_budget: ['mid_tier'], recommendationCount: saved },
@@ -927,7 +927,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
       });
     }
 
-    it('AC-9: saved answers passed as initialSavedAnswers restore 1 and 10', () => {
+    it('AC-8: saved answers passed as initialSavedAnswers restore 1 and 10', () => {
       for (const saved of [1, 10]) {
         renderWizard({
           initialSavedAnswers: { daily_hours: 9, chair_budget: ['mid_tier'], recommendationCount: saved },
@@ -940,7 +940,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
     });
 
     for (const bad of [undefined, 0, 11, 2.5, -1, 'ten']) {
-      it(`AC-9: a saved state with count ${String(bad)} opens with 3`, () => {
+      it(`AC-8: a saved state with count ${String(bad)} opens with 3`, () => {
         const answers: Record<string, any> = { daily_hours: 9, chair_budget: ['mid_tier'] };
         if (bad !== undefined) answers.recommendationCount = bad;
         localStorage.setItem('bairight_agent_wizard_states', JSON.stringify({
@@ -952,7 +952,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
       });
     }
 
-    it('AC-9: a count of 10 chosen on the count step is saved with the answers', () => {
+    it('AC-8: a count of 10 chosen on the count step is saved with the answers', () => {
       renderWizard();
       goToLastStep();
       expect(getCountRadios()[10], 'radio for 10').toBeDefined();
@@ -999,7 +999,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
       expect(Object.keys(getCountRadios())).toHaveLength(0);
     });
 
-    it('AC-11: a saved in-progress step inside the range reopens on that same step', () => {
+    it('AC-9: a saved in-progress step inside the range reopens on that same step', () => {
       localStorage.setItem('bairight_agent_wizard_states', JSON.stringify({
         ergo_seating: { answers: { daily_hours: 9 }, currentStepIndex: 2, isCompleted: false },
       }));
@@ -1009,21 +1009,21 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
       expectNoCountUi();
     });
 
-    it('AC-11: a saved in-progress step at the old last index (N) stays on the last question step — the count step is not forced', () => {
+    it('AC-9: a saved in-progress step at the old last index (N) stays on the last question step — the count step is not forced', () => {
       renderWizard({ initialStepIndex: QUESTION_STEPS });
       expect(screen.getByText(/Rozpočet na kancelářskou židli/)).toBeInTheDocument();
       expectNoCountUi();
       expect(screen.getByRole('button', { name: /^Pokračovat$/i })).toBeInTheDocument();
     });
 
-    it('AC-11: a saved in-progress step at N + 1 reopens on the count step', () => {
+    it('AC-8: a saved in-progress step at N + 1 reopens on the count step', () => {
       renderWizard({ initialStepIndex: LAST_STEP_INDEX });
       expectOnCountStep();
       expect(screen.getByRole('button', { name: SUBMIT_RE })).toBeInTheDocument();
     });
 
     for (const outOfRange of [LAST_STEP_INDEX + 1, 99]) {
-      it(`AC-11: a saved in-progress step index ${outOfRange} (> N + 1) is clamped to the last valid step`, () => {
+      it(`AC-9: a saved in-progress step index ${outOfRange} (> N + 1) is clamped to the last valid step`, () => {
         localStorage.setItem('bairight_agent_wizard_states', JSON.stringify({
           ergo_seating: { answers: { daily_hours: 9, recommendationCount: 6 }, currentStepIndex: outOfRange, isCompleted: false },
         }));
@@ -1034,13 +1034,13 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
       });
     }
 
-    it('AC-11: a negative saved step index is clamped to the baseline step (index 0)', () => {
+    it('AC-9: a negative saved step index is clamped to the baseline step (index 0)', () => {
       renderWizard({ initialStepIndex: -3 });
       expect(screen.getByText(/Dosavadní zkušenosti & Stávající produkt/i)).toBeInTheDocument();
       expect(screen.getAllByText(new RegExp(`Krok 1 z ${TOTAL_STEPS}\\b`)).length).toBeGreaterThan(0);
     });
 
-    it('AC-13: the count options form a labelled radiogroup with a single tab stop', () => {
+    it('AC-17: the count options form a labelled radiogroup with a single tab stop', () => {
       renderWizard();
       goToLastStep();
       const radios = getCountRadios();
@@ -1069,7 +1069,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
       }
     });
 
-    it('AC-13: arrow keys / keyboard activation change the chosen value', () => {
+    it('AC-17: arrow keys / keyboard activation change the chosen value', () => {
       renderWizard();
       goToLastStep();
       const radios = getCountRadios();
@@ -1102,7 +1102,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
       }
     });
 
-    it('AC-13: the ten options wrap instead of scrolling horizontally', () => {
+    it('AC-18: the ten options wrap instead of scrolling horizontally', () => {
       renderWizard();
       goToLastStep();
       const radios = getCountRadios();
@@ -1117,7 +1117,7 @@ describe('Ticket #1: recommendation count selector on the last wizard step', () 
       expect(cls).not.toMatch(/\boverflow-x-(?:auto|scroll)\b/);
     });
 
-    it('AC-15: the count step shows its own title and hint from the translation file, in Czech and English with matching keys', () => {
+    it('AC-16: the count step shows its own title and hint from the translation file, in Czech and English with matching keys', () => {
       const readStep = () => {
         const radios = getCountRadios();
         expect(radios[10], 'count step with values up to 10 is shown').toBeDefined();
